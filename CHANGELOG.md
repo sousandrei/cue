@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.2](https://github.com/sousandrei/cue/compare/v1.7.1...v1.7.2) (2026-12-09)
+
+
+### Bug Fixes
+
+* **setup:** recover from missing FFmpeg release assets ([121bd42](https://github.com/sousandrei/cue/commit/121bd420176b582ec64ebbc56692e79b8e288db6))
+
 ## [1.7.1](https://github.com/sousandrei/cue/compare/v1.7.0...v1.7.1) (2026-11-25)
 
 
