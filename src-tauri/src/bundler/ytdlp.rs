@@ -35,50 +35,34 @@ pub async fn ensure_ytdlp(app: &AppHandle) -> Result<PathBuf, anyhow::Error> {
         None
     };
 
-    if ytdlp_path.exists() {
+    if super::is_nonempty_file(&ytdlp_path) {
         if let Some(v) = current_version {
-            if v.trim() == YT_DLP_VERSION {
+            if v.trim() == installed_version() {
                 return Ok(ytdlp_path);
             }
         }
     }
 
-    let url = if cfg!(target_os = "windows") {
-        format!(
-            "https://github.com/yt-dlp/yt-dlp/releases/download/{}/yt-dlp.exe",
-            YT_DLP_VERSION
-        )
-    } else if cfg!(target_os = "macos") {
-        format!(
-            "https://github.com/yt-dlp/yt-dlp/releases/download/{}/yt-dlp_macos",
-            YT_DLP_VERSION
-        )
-    } else {
-        format!(
-            "https://github.com/yt-dlp/yt-dlp/releases/download/{}/yt-dlp_linux",
-            YT_DLP_VERSION
-        )
-    };
+    // The official standalone binaries include matching EJS scripts.
+    let asset = download_asset(std::env::consts::OS, std::env::consts::ARCH)?;
+    let url =
+        format!("https://github.com/yt-dlp/yt-dlp/releases/download/{YT_DLP_VERSION}/{asset}");
 
     let buffer = super::download_with_progress(app, &url, "Downloading yt-dlp...").await?;
+    anyhow::ensure!(!buffer.is_empty(), "yt-dlp download was empty");
 
     let temp_path = ytdlp_path.with_extension("tmp");
     tokio::fs::write(&temp_path, buffer).await?;
-
-    // Rename to final path
-    tokio::fs::rename(&temp_path, &ytdlp_path).await?;
-
-    // Write version file
-    tokio::fs::write(&version_path, YT_DLP_VERSION).await?;
 
     // Make executable on Unix
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mut perms = fs::metadata(&ytdlp_path)?.permissions();
-        perms.set_mode(0o755);
-        fs::set_permissions(&ytdlp_path, perms)?;
+        fs::set_permissions(&temp_path, fs::Permissions::from_mode(0o755))?;
     }
+
+    tokio::fs::rename(&temp_path, &ytdlp_path).await?;
+    tokio::fs::write(&version_path, installed_version()).await?;
 
     let _ = app.emit(
         "setup://progress",
@@ -105,12 +89,12 @@ pub fn check_health(app: &AppHandle) -> bool {
     let ytdlp_path = bin_dir.join(binary_name);
     let version_path = bin_dir.join("yt-dlp.version");
 
-    if !ytdlp_path.exists() || !version_path.exists() {
+    if !super::is_nonempty_file(&ytdlp_path) || !version_path.exists() {
         return false;
     }
 
     if let Ok(v) = fs::read_to_string(&version_path) {
-        if v.trim() != YT_DLP_VERSION {
+        if v.trim() != installed_version() {
             return false;
         }
     } else {
@@ -118,4 +102,28 @@ pub fn check_health(app: &AppHandle) -> bool {
     }
 
     true
+}
+
+fn installed_version() -> String {
+    // Older builds used x64 yt-dlp even on ARM64 Windows and Linux.
+    if cfg!(all(
+        target_arch = "aarch64",
+        any(target_os = "linux", target_os = "windows")
+    )) {
+        format!("{YT_DLP_VERSION}-aarch64")
+    } else {
+        YT_DLP_VERSION.to_owned()
+    }
+}
+
+fn download_asset(os: &str, arch: &str) -> anyhow::Result<&'static str> {
+    let name = match (os, arch) {
+        ("windows", "x86_64") => "yt-dlp.exe",
+        ("windows", "aarch64") => "yt-dlp_arm64.exe",
+        ("macos", "x86_64" | "aarch64") => "yt-dlp_macos",
+        ("linux", "x86_64") => "yt-dlp_linux",
+        ("linux", "aarch64") => "yt-dlp_linux_aarch64",
+        _ => anyhow::bail!("Unsupported yt-dlp platform: {os}/{arch}"),
+    };
+    Ok(name)
 }

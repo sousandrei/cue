@@ -21,6 +21,10 @@ pub async fn update_config(
     app: AppHandle,
     new_config: Config,
 ) -> Result<(), String> {
+    bundler::ensure_tools(&app)
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+
     // Save to file
     config::save_config(&new_config)?;
 
@@ -29,19 +33,6 @@ pub async fn update_config(
         let mut config = state.lock().unwrap();
         *config = Some(new_config.clone());
     }
-
-    // Ensure dependencies
-    bundler::ensure_ytdlp(&app)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    bundler::ensure_ffmpeg(&app)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    bundler::ensure_bun(&app).await.map_err(|e| e.to_string())?;
-
-    bundler::ensure_ejs(&app).await.map_err(|e| e.to_string())?;
 
     app.emit("config://update", new_config.clone())
         .map_err(|e| e.to_string())?;
@@ -61,8 +52,9 @@ pub async fn initialize_setup(
         auto_update: true,
     };
 
-    // Save config
-    config::save_config(&config)?;
+    bundler::ensure_tools(&app)
+        .await
+        .map_err(|e| format!("{e:#}"))?;
 
     // Initialize DB
     let db_path = format!("sqlite:{}/songs.db", library_path);
@@ -75,6 +67,8 @@ pub async fn initialize_setup(
         library_path: library_path.clone(),
     };
 
+    config::save_config(&config)?;
+
     // Update states
     {
         let mut cfg = cfg_state.lock().unwrap();
@@ -84,19 +78,6 @@ pub async fn initialize_setup(
         let mut db_entry = db_state.lock().unwrap();
         *db_entry = Some(db_instance);
     }
-
-    // Ensure dependencies
-    bundler::ensure_ytdlp(&app)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    bundler::ensure_ffmpeg(&app)
-        .await
-        .map_err(|e| e.to_string())?;
-
-    bundler::ensure_bun(&app).await.map_err(|e| e.to_string())?;
-
-    bundler::ensure_ejs(&app).await.map_err(|e| e.to_string())?;
 
     Ok(())
 }
