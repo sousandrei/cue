@@ -72,6 +72,23 @@ adapter. Database and Rekordbox application behavior are tested upstream in rbox
 
 See the [Rekordbox crate](crates/rekordbox/README.md) for the responsibility split.
 
+## Setup downloads
+
+Cue installs FFmpeg, ffprobe, yt-dlp, and Bun on first setup. The official
+yt-dlp executables include the matching EJS scripts.
+
+- Windows and Linux use [FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/latest).
+  Cue prefers FFmpeg 9.1. If that asset is removed, it looks for another stable
+  archive for the same OS and architecture on the provider's rolling release.
+- macOS uses the [stable macOS builds from Martin Riedl](https://ffmpeg.martin-riedl.de/)
+  for Intel and Apple Silicon.
+- yt-dlp and Bun use pinned [yt-dlp releases](https://github.com/yt-dlp/yt-dlp/releases)
+  and [Bun releases](https://github.com/oven-sh/bun/releases). Check the assets for
+  each supported architecture when changing these pins.
+
+An existing FFmpeg installation is reused when Cue has its installation marker
+and both binaries are present. Setup can be retried after a failed download.
+
 ## Source code
 
 Cue is licensed under GPL-3.0-only. Each release links to GitHub's Source code ZIP

@@ -1,26 +1,57 @@
+use anyhow::Context;
 use serde::Serialize;
+use std::{path::Path, time::Duration};
 use tauri::AppHandle;
 
 pub mod bun;
-pub mod ejs;
 pub mod ffmpeg;
 pub mod ytdlp;
 
-pub use bun::ensure_bun;
-pub use ejs::ensure_ejs;
-pub use ffmpeg::ensure_ffmpeg;
-pub use ytdlp::ensure_ytdlp;
-
 const YT_DLP_VERSION: &str = "2026.10.26";
-const FFMPEG_VERSION: &str = "9.0.2";
 const BUN_VERSION: &str = "1.4.4";
-const EJS_VERSION: &str = "0.8.0";
+static INSTALL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub fn check_bundler_health(app: &AppHandle) -> bool {
-    ytdlp::check_health(app)
-        && ffmpeg::check_health(app)
-        && bun::check_health(app)
-        && ejs::check_health(app)
+    ytdlp::check_health(app) && ffmpeg::check_health(app) && bun::check_health(app)
+}
+
+pub async fn ensure_tools(app: &AppHandle) -> anyhow::Result<()> {
+    let _guard = INSTALL_LOCK.lock().await;
+    ytdlp::ensure_ytdlp(app)
+        .await
+        .context("Could not install yt-dlp")?;
+    ffmpeg::ensure_ffmpeg(app)
+        .await
+        .context("Could not install FFmpeg")?;
+    bun::ensure_bun(app)
+        .await
+        .context("Could not install Bun")?;
+    Ok(())
+}
+
+fn is_nonempty_file(path: &Path) -> bool {
+    path.metadata()
+        .is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
+}
+
+fn download_client() -> anyhow::Result<reqwest::Client> {
+    Ok(reqwest::Client::builder()
+        .user_agent(concat!("Cue/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(60))
+        .build()?)
+}
+
+fn asset_missing(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<reqwest::Error>()
+        .and_then(reqwest::Error::status)
+        .is_some_and(|status| {
+            matches!(
+                status,
+                reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::GONE
+            )
+        })
 }
 
 #[derive(Clone, Serialize)]
@@ -34,26 +65,25 @@ pub async fn download_with_progress(
     url: &str,
     status_prefix: &str,
 ) -> Result<Vec<u8>, anyhow::Error> {
-    use reqwest::Client;
     use tauri::Emitter;
 
-    let client = Client::new();
-    let mut res = client.get(url).send().await?;
+    let mut res = download_client()?
+        .get(url)
+        .send()
+        .await?
+        .error_for_status()
+        .with_context(|| format!("Download failed: {url}"))?;
 
-    if !res.status().is_success() {
-        return Err(anyhow::anyhow!(
-            "Failed to download {}: {}",
-            status_prefix,
-            res.status()
-        ));
-    }
-
-    let total_size = res.content_length().unwrap_or(1);
+    let total_size = res.content_length().unwrap_or_default();
     let mut buffer = Vec::with_capacity(total_size as usize);
 
     while let Some(chunk) = res.chunk().await? {
         buffer.extend_from_slice(&chunk);
-        let op_percent = (buffer.len() as f64 / total_size as f64) * 100.0;
+        let op_percent = if total_size > 0 {
+            (buffer.len() as f64 / total_size as f64 * 100.0).min(100.0)
+        } else {
+            0.0
+        };
 
         let _ = app.emit(
             "setup://progress",

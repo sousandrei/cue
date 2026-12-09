@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::Cursor;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::{SetupProgressPayload, BUN_VERSION};
@@ -26,7 +26,7 @@ pub async fn ensure_bun(app: &AppHandle) -> Result<PathBuf, anyhow::Error> {
         None
     };
 
-    if bun_path.exists() {
+    if super::is_nonempty_file(&bun_path) {
         if let Some(v) = current_version {
             if v.trim() == BUN_VERSION {
                 return Ok(bun_path);
@@ -34,33 +34,18 @@ pub async fn ensure_bun(app: &AppHandle) -> Result<PathBuf, anyhow::Error> {
         }
     }
 
-    let arch = if cfg!(target_arch = "aarch64") {
-        "aarch64"
-    } else {
-        "x64"
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "aarch64",
+        "x86_64" => "x64",
+        arch => anyhow::bail!("Unsupported Bun architecture: {arch}"),
     };
-
-    let platform = if cfg!(target_os = "windows") {
-        "windows"
-    } else if cfg!(target_os = "macos") {
-        let mac_arch = if cfg!(target_arch = "aarch64") {
-            "aarch64"
-        } else {
-            "x64"
-        };
-        return download_bun_zip(
-            app,
-            &format!(
-                "https://github.com/oven-sh/bun/releases/download/bun-v{}/bun-darwin-{}.zip",
-                BUN_VERSION, mac_arch
-            ),
-            &bun_path,
-            &version_path,
-        )
-        .await;
-    } else {
-        "linux"
+    let platform = match std::env::consts::OS {
+        "windows" => "windows",
+        "macos" => "darwin",
+        "linux" => "linux",
+        os => anyhow::bail!("Unsupported Bun operating system: {os}"),
     };
+    fs::create_dir_all(bin_dir)?;
 
     let url = format!(
         "https://github.com/oven-sh/bun/releases/download/bun-v{}/bun-{}-{}.zip",
@@ -73,28 +58,35 @@ pub async fn ensure_bun(app: &AppHandle) -> Result<PathBuf, anyhow::Error> {
 async fn download_bun_zip(
     app: &AppHandle,
     url: &str,
-    bun_path: &PathBuf,
-    version_path: &PathBuf,
+    bun_path: &Path,
+    version_path: &Path,
 ) -> Result<PathBuf, anyhow::Error> {
     let bytes = super::download_with_progress(app, url, "Downloading Bun...").await?;
 
     let reader = Cursor::new(bytes);
     let mut archive = zip::ZipArchive::new(reader)?;
 
+    let mut staging = tempfile::NamedTempFile::new_in(
+        bun_path
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("Bun path has no parent directory"))?,
+    )?;
+    let mut found = false;
     for i in 0..archive.len() {
         let mut file = archive.by_index(i)?;
         let name = file.name()?;
-        if name.ends_with("bun") || name.ends_with("bun.exe") {
+        if file.is_file() && Path::new(name.as_ref()).file_name() == bun_path.file_name() {
             let total_extract = file.size();
-            let mut outfile = fs::File::create(bun_path)?;
+            let outfile = staging.as_file_mut();
 
             let mut extracted = 0;
             let mut chunk_buf = [0u8; 8192];
-            while let Ok(n) = std::io::Read::read(&mut file, &mut chunk_buf) {
+            loop {
+                let n = std::io::Read::read(&mut file, &mut chunk_buf)?;
                 if n == 0 {
                     break;
                 }
-                std::io::Write::write_all(&mut outfile, &chunk_buf[..n])?;
+                std::io::Write::write_all(outfile, &chunk_buf[..n])?;
                 extracted += n as u64;
 
                 let op_percent = (extracted as f64 / total_extract as f64) * 100.0;
@@ -107,19 +99,23 @@ async fn download_bun_zip(
                     },
                 );
             }
+            found = extracted > 0;
             break;
         }
     }
 
-    tokio::fs::write(version_path, BUN_VERSION).await?;
+    anyhow::ensure!(found, "Bun archive did not contain the executable");
 
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mut perms = fs::metadata(bun_path)?.permissions();
+        let mut perms = staging.as_file().metadata()?.permissions();
         perms.set_mode(0o755);
-        fs::set_permissions(bun_path, perms)?;
+        staging.as_file().set_permissions(perms)?;
     }
+
+    staging.persist(bun_path)?;
+    tokio::fs::write(version_path, BUN_VERSION).await?;
 
     let _ = app.emit(
         "setup://progress",
@@ -129,7 +125,7 @@ async fn download_bun_zip(
         },
     );
 
-    Ok(bun_path.clone())
+    Ok(bun_path.to_path_buf())
 }
 
 pub fn check_health(app: &AppHandle) -> bool {
@@ -146,7 +142,7 @@ pub fn check_health(app: &AppHandle) -> bool {
     let bun_path = bin_dir.join(binary_name);
     let version_path = bin_dir.join("bun.version");
 
-    if !bun_path.exists() || !version_path.exists() {
+    if !super::is_nonempty_file(&bun_path) || !version_path.exists() {
         return false;
     }
 

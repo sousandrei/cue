@@ -1,9 +1,17 @@
+use anyhow::{bail, ensure, Context, Result};
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, Manager};
 
-use super::{SetupProgressPayload, FFMPEG_VERSION};
+use super::{is_nonempty_file, SetupProgressPayload};
+
+const STABLE_SERIES: &str = "9.1";
+const MIN_FALLBACK_SERIES: (u32, u32) = (8, 1);
+const RELEASE_ROOT: &str =
+    "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/latest";
+const RELEASE_API: &str =
+    "https://api.github.com/repos/FFmpeg-Builds/FFmpeg-Builds/releases/tags/latest";
 
 pub async fn ensure_ffmpeg(app: &AppHandle) -> Result<PathBuf, anyhow::Error> {
     let app_data_dir = app
@@ -19,66 +27,84 @@ pub async fn ensure_ffmpeg(app: &AppHandle) -> Result<PathBuf, anyhow::Error> {
     };
 
     let ffmpeg_path = bin_dir.join(ffmpeg_name);
-    let ffprobe_path = bin_dir.join(ffprobe_name);
     let version_path = bin_dir.join("ffmpeg.version");
 
-    // Check version
-    let current_version = if version_path.exists() {
-        fs::read_to_string(&version_path).ok()
-    } else {
-        None
-    };
-
-    if ffmpeg_path.exists() && ffprobe_path.exists() {
-        if let Some(v) = current_version {
-            if v.trim() == FFMPEG_VERSION {
-                return Ok(ffmpeg_path);
-            }
-        }
+    // A provider rotating its release assets does not invalidate installed tools.
+    if installed(&bin_dir) {
+        return Ok(ffmpeg_path);
     }
 
+    let target = DownloadTarget::new(std::env::consts::OS, std::env::consts::ARCH)?;
+    fs::create_dir_all(&bin_dir)?;
+    let staging = tempfile::tempdir_in(&bin_dir)?;
     let _ = app.emit(
         "setup://progress",
         SetupProgressPayload {
-            status: "Downloading ffmpeg/ffprobe...".into(),
+            status: "Downloading FFmpeg and ffprobe…".into(),
             progress: 0.0,
         },
     );
 
-    let urls = download_urls(std::env::consts::OS, std::env::consts::ARCH)?;
-
-    fs::create_dir_all(&bin_dir)?;
-
-    for url in urls {
-        let buffer =
-            crate::bundler::download_with_progress(app, &url, "Downloading ffmpeg/ffprobe...")
-                .await?;
-
-        if url.ends_with(".zip") || cfg!(target_os = "macos") {
-            extract_zip(app, buffer, &bin_dir, ffmpeg_name, ffprobe_name)?;
-        } else if url.ends_with(".tar.xz") {
-            extract_tar_xz(buffer, &bin_dir, ffmpeg_name, ffprobe_name)?;
-        } else {
-            return Err(anyhow::anyhow!("Unsupported FFmpeg archive format or OS"));
+    let download = FfmpegDownload {
+        app,
+        directory: staging.path(),
+        ffmpeg_name,
+        ffprobe_name,
+    };
+    let source = match target {
+        DownloadTarget::Mac(arch) => {
+            let root =
+                format!("https://ffmpeg.martin-riedl.de/redirect/latest/macos/{arch}/release");
+            for binary in ["ffmpeg", "ffprobe"] {
+                download.extract(&format!("{root}/{binary}.zip")).await?;
+            }
+            root
         }
+        DownloadTarget::Archive {
+            platform,
+            extension,
+        } => {
+            let preferred = stable_url(STABLE_SERIES, platform, extension);
+            if let Err(error) = download.extract(&preferred).await {
+                if !super::asset_missing(&error) {
+                    return Err(error);
+                }
+                let fallback = find_stable_fallback(platform, extension)
+                    .await
+                    .with_context(|| {
+                        format!("FFmpeg {STABLE_SERIES} is no longer available for {platform}")
+                    })?;
+                download.extract(&fallback).await?;
+                fallback
+            } else {
+                preferred
+            }
+        }
+    };
+    for name in [ffmpeg_name, ffprobe_name] {
+        ensure!(
+            is_nonempty_file(&staging.path().join(name)),
+            "FFmpeg download did not contain {name}"
+        );
     }
-
-    tokio::fs::write(&version_path, FFMPEG_VERSION).await?;
-
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if let Ok(metadata) = fs::metadata(&ffmpeg_path) {
-            let mut perms = metadata.permissions();
-            perms.set_mode(0o755);
-            let _ = fs::set_permissions(&ffmpeg_path, perms);
-        }
-        if let Ok(metadata) = fs::metadata(&ffprobe_path) {
-            let mut perms = metadata.permissions();
-            perms.set_mode(0o755);
-            let _ = fs::set_permissions(&ffprobe_path, perms);
+        for name in [ffmpeg_name, ffprobe_name] {
+            fs::set_permissions(staging.path().join(name), fs::Permissions::from_mode(0o755))?;
         }
     }
+
+    // Clear any marker from a partial older install before replacing its files.
+    if version_path.is_file() {
+        fs::remove_file(&version_path)?;
+    }
+    for name in [ffmpeg_name, ffprobe_name] {
+        fs::rename(staging.path().join(name), bin_dir.join(name))
+            .with_context(|| format!("Could not install {name}"))?;
+    }
+
+    tokio::fs::write(&version_path, source).await?;
 
     let _ = app.emit(
         "setup://progress",
@@ -91,37 +117,116 @@ pub async fn ensure_ffmpeg(app: &AppHandle) -> Result<PathBuf, anyhow::Error> {
     Ok(ffmpeg_path)
 }
 
-fn download_urls(os: &str, arch: &str) -> anyhow::Result<Vec<String>> {
-    if !matches!(arch, "x86_64" | "aarch64") {
-        anyhow::bail!("Unsupported FFmpeg architecture: {arch}");
+enum DownloadTarget {
+    Mac(&'static str),
+    Archive {
+        platform: &'static str,
+        extension: &'static str,
+    },
+}
+
+impl DownloadTarget {
+    fn new(os: &str, arch: &str) -> Result<Self> {
+        let target = match (os, arch) {
+            ("macos", "x86_64") => Self::Mac("amd64"),
+            ("macos", "aarch64") => Self::Mac("arm64"),
+            ("windows", "x86_64") => Self::Archive {
+                platform: "win64",
+                extension: "zip",
+            },
+            ("windows", "aarch64") => Self::Archive {
+                platform: "winarm64",
+                extension: "zip",
+            },
+            ("linux", "x86_64") => Self::Archive {
+                platform: "linux64",
+                extension: "tar.xz",
+            },
+            ("linux", "aarch64") => Self::Archive {
+                platform: "linuxarm64",
+                extension: "tar.xz",
+            },
+            _ => bail!("Unsupported FFmpeg platform: {os}/{arch}"),
+        };
+        Ok(target)
+    }
+}
+
+fn stable_url(series: &str, platform: &str, extension: &str) -> String {
+    format!("{RELEASE_ROOT}/ffmpeg-n{series}-latest-{platform}-gpl-{series}.{extension}")
+}
+
+async fn find_stable_fallback(platform: &str, extension: &str) -> Result<String> {
+    #[derive(serde::Deserialize)]
+    struct Release {
+        assets: Vec<Asset>,
     }
 
-    match os {
-        "macos" => Ok(["ffmpeg", "ffprobe"]
-            .into_iter()
-            .map(|binary| {
-                if arch == "aarch64" {
-                    let version = FFMPEG_VERSION.replace('.', "");
-                    format!("https://www.osxexperts.net/{binary}{version}arm.zip")
-                } else {
-                    // OSXExperts' Intel builds are still on FFmpeg 8.
-                    format!("https://evermeet.cx/ffmpeg/{binary}-{FFMPEG_VERSION}.zip")
-                }
-            })
-            .collect()),
-        "windows" | "linux" => {
-            let (series, _) = FFMPEG_VERSION
-                .rsplit_once('.')
-                .ok_or_else(|| anyhow::anyhow!("Invalid FFmpeg version: {FFMPEG_VERSION}"))?;
-            let platform = if os == "windows" { "win" } else { "linux" };
-            let architecture = if arch == "aarch64" { "arm64" } else { "64" };
-            let extension = if os == "windows" { "zip" } else { "tar.xz" };
-            // Use the stable release series rather than rolling master builds.
-            Ok(vec![format!(
-                "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n{series}-latest-{platform}{architecture}-gpl-{series}.{extension}"
-            )])
+    #[derive(serde::Deserialize)]
+    struct Asset {
+        name: String,
+    }
+
+    let bytes = super::download_client()?
+        .get(RELEASE_API)
+        .send()
+        .await?
+        .error_for_status()?
+        .bytes()
+        .await?;
+    let release: Release = serde_json::from_slice(&bytes)?;
+    select_stable_series(
+        release.assets.iter().map(|asset| asset.name.as_str()),
+        platform,
+        extension,
+    )
+    .map(|series| stable_url(series, platform, extension))
+    .context("No compatible stable FFmpeg archive was found")
+}
+
+fn select_stable_series<'a>(
+    names: impl Iterator<Item = &'a str>,
+    platform: &str,
+    extension: &str,
+) -> Option<&'a str> {
+    let archive_suffix = format!(".{extension}");
+    names
+        .filter_map(|name| {
+            let (series, _) = name.strip_prefix("ffmpeg-n")?.split_once("-latest-")?;
+            let (major, minor) = series.split_once('.')?;
+            let version = (major.parse::<u32>().ok()?, minor.parse::<u32>().ok()?);
+            let expected =
+                format!("ffmpeg-n{series}-latest-{platform}-gpl-{series}{archive_suffix}");
+            (version >= MIN_FALLBACK_SERIES && series != STABLE_SERIES && name == expected)
+                .then_some((version, series))
+        })
+        .max()
+        .map(|(_, series)| series)
+}
+
+struct FfmpegDownload<'a> {
+    app: &'a AppHandle,
+    directory: &'a Path,
+    ffmpeg_name: &'a str,
+    ffprobe_name: &'a str,
+}
+
+impl FfmpegDownload<'_> {
+    async fn extract(&self, url: &str) -> Result<()> {
+        let bytes =
+            super::download_with_progress(self.app, url, "Downloading FFmpeg and ffprobe…").await?;
+        if url.ends_with(".zip") {
+            extract_zip(
+                self.app,
+                bytes,
+                self.directory,
+                self.ffmpeg_name,
+                self.ffprobe_name,
+            )
+        } else {
+            extract_tar_xz(bytes, self.directory, self.ffmpeg_name, self.ffprobe_name)
         }
-        _ => anyhow::bail!("Unsupported FFmpeg operating system: {os}"),
+        .with_context(|| format!("Could not extract FFmpeg from {url}"))
     }
 }
 
@@ -142,7 +247,7 @@ fn extract_zip(
             None => continue,
         };
 
-        if file_name == ffmpeg_name || file_name == ffprobe_name {
+        if file.is_file() && (file_name == ffmpeg_name || file_name == ffprobe_name) {
             let total_extract = file.size();
             let target_path = bin_dir.join(&file_name);
             let mut outfile = fs::File::create(&target_path)?;
@@ -150,7 +255,8 @@ fn extract_zip(
             // Track extraction progress
             let mut extracted = 0;
             let mut chunk_buf = [0u8; 8192];
-            while let Ok(n) = std::io::Read::read(&mut file, &mut chunk_buf) {
+            loop {
+                let n = std::io::Read::read(&mut file, &mut chunk_buf)?;
                 if n == 0 {
                     break;
                 }
@@ -196,98 +302,77 @@ fn extract_tar_xz(
             None => continue,
         };
 
-        if file_name == ffmpeg_name || file_name == ffprobe_name {
-            let target_path = bin_dir.join(&file_name);
-            entry.unpack(&target_path)?;
+        if entry.header().entry_type().is_file()
+            && (file_name == ffmpeg_name || file_name == ffprobe_name)
+        {
+            let mut output = fs::File::create(bin_dir.join(&file_name))?;
+            std::io::copy(&mut entry, &mut output)?;
         }
     }
     Ok(())
 }
 
+fn installed(bin_dir: &Path) -> bool {
+    bin_dir.join("ffmpeg.version").is_file()
+        && ["ffmpeg", "ffprobe"].into_iter().all(|tool| {
+            is_nonempty_file(&bin_dir.join(format!("{tool}{}", std::env::consts::EXE_SUFFIX)))
+        })
+}
+
 pub fn check_health(app: &AppHandle) -> bool {
-    let app_data_dir = match app.path().app_data_dir() {
-        Ok(d) => d,
-        Err(_) => return false,
-    };
-    let bin_dir = app_data_dir.join("bin");
-    let (ffmpeg_name, ffprobe_name) = if cfg!(target_os = "windows") {
-        ("ffmpeg.exe", "ffprobe.exe")
-    } else {
-        ("ffmpeg", "ffprobe")
-    };
-    let ffmpeg_path = bin_dir.join(ffmpeg_name);
-    let ffprobe_path = bin_dir.join(ffprobe_name);
-    let version_path = bin_dir.join("ffmpeg.version");
-
-    if !ffmpeg_path.exists() || !ffprobe_path.exists() || !version_path.exists() {
-        return false;
-    }
-
-    if let Ok(v) = fs::read_to_string(&version_path) {
-        if v.trim() != FFMPEG_VERSION {
-            return false;
-        }
-    } else {
-        return false;
-    }
-
-    true
+    app.path()
+        .app_data_dir()
+        .is_ok_and(|dir| installed(&dir.join("bin")))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::download_urls;
+    use super::*;
 
     #[test]
-    fn macos_downloads_match_each_architecture() {
+    fn fallback_chooses_newest_stable_archive_for_the_exact_target() {
+        let assets = [
+            "ffmpeg-n8.1-latest-linuxarm64-gpl-8.1.tar.xz",
+            "ffmpeg-n9.1-latest-linuxarm64-gpl-9.1.tar.xz",
+            "ffmpeg-n10.2-latest-linuxarm64-gpl-10.2.tar.xz",
+            "ffmpeg-n10.10-latest-linuxarm64-gpl-10.10.tar.xz",
+            "ffmpeg-n11.0-latest-linux64-gpl-11.0.tar.xz",
+            "ffmpeg-n12.0-latest-linuxarm64-gpl-shared-12.0.tar.xz",
+            "ffmpeg-n13.0-latest-linuxarm64-lgpl-13.0.tar.xz",
+            "ffmpeg-master-latest-linuxarm64-gpl.tar.xz",
+        ];
         assert_eq!(
-            download_urls("macos", "aarch64").unwrap(),
-            [
-                "https://www.osxexperts.net/ffmpeg902arm.zip",
-                "https://www.osxexperts.net/ffprobe902arm.zip",
-            ]
+            select_stable_series(assets.into_iter(), "linuxarm64", "tar.xz"),
+            Some("10.10")
         );
         assert_eq!(
-            download_urls("macos", "x86_64").unwrap(),
-            [
-                "https://evermeet.cx/ffmpeg/ffmpeg-9.0.2.zip",
-                "https://evermeet.cx/ffmpeg/ffprobe-9.0.2.zip",
-            ]
+            select_stable_series(assets.into_iter(), "win64", "zip"),
+            None
+        );
+        assert_eq!(
+            select_stable_series(
+                ["ffmpeg-n8.1-latest-win64-gpl-8.1.zip"].into_iter(),
+                "win64",
+                "zip",
+            ),
+            Some("8.1")
         );
     }
 
     #[test]
-    fn windows_and_linux_use_stable_archives() {
-        for (os, arch, filename) in [
-            ("windows", "x86_64", "ffmpeg-n9.0-latest-win64-gpl-9.0.zip"),
-            (
-                "windows",
-                "aarch64",
-                "ffmpeg-n9.0-latest-winarm64-gpl-9.0.zip",
-            ),
-            (
-                "linux",
-                "x86_64",
-                "ffmpeg-n9.0-latest-linux64-gpl-9.0.tar.xz",
-            ),
-            (
-                "linux",
-                "aarch64",
-                "ffmpeg-n9.0-latest-linuxarm64-gpl-9.0.tar.xz",
-            ),
-        ] {
-            assert_eq!(
-                download_urls(os, arch).unwrap(),
-                [format!(
-                    "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/{filename}"
-                )]
-            );
-        }
-    }
-
-    #[test]
-    fn unsupported_platforms_do_not_download_incompatible_binaries() {
-        assert!(download_urls("macos", "x86").is_err());
-        assert!(download_urls("freebsd", "x86_64").is_err());
+    fn partial_install_requires_repair_but_existing_versions_are_accepted() {
+        let dir = tempfile::tempdir().unwrap();
+        let ffmpeg = dir
+            .path()
+            .join(format!("ffmpeg{}", std::env::consts::EXE_SUFFIX));
+        let ffprobe = dir
+            .path()
+            .join(format!("ffprobe{}", std::env::consts::EXE_SUFFIX));
+        fs::write(dir.path().join("ffmpeg.version"), "9.0.2").unwrap();
+        fs::write(ffmpeg, b"binary").unwrap();
+        fs::write(&ffprobe, b"").unwrap();
+        assert!(!installed(dir.path()));
+        fs::write(ffprobe, b"binary").unwrap();
+        assert!(installed(dir.path()));
     }
 }
