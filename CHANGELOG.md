@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.1](https://github.com/sousandrei/cue/compare/v1.8.0...v1.8.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **player:** keep collection layout steady while loading waveforms ([c024f19](https://github.com/sousandrei/cue/commit/c024f1910ebc0939e87505370255fef83c8a3eea))
+
 ## [1.8.0](https://github.com/sousandrei/cue/compare/v1.7.2...v1.8.0) (2026-12-10)
 
 
