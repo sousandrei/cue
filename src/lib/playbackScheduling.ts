@@ -8,25 +8,22 @@ let stopObserving: (() => void) | undefined;
 
 function observeForeground() {
 	let focused = document.hasFocus();
-	let nativeFocused: boolean | undefined;
 	let disposed = false;
 	let focusRevision = 0;
 	let unlistenNative: (() => void) | undefined;
 	const update = () => {
-		const next =
-			document.visibilityState !== "hidden" && (nativeFocused ?? focused);
+		const next = document.visibilityState !== "hidden" && focused;
 		if (next === foreground) return;
 		foreground = next;
 		for (const listener of listeners) listener(foreground);
 	};
-	const onFocus = () => {
-		focused = true;
+	const setFocused = (value: boolean) => {
+		focusRevision++;
+		focused = value;
 		update();
 	};
-	const onBlur = () => {
-		focused = false;
-		update();
-	};
+	const onFocus = () => setFocused(true);
+	const onBlur = () => setFocused(false);
 	window.addEventListener("focus", onFocus);
 	window.addEventListener("blur", onBlur);
 	document.addEventListener("visibilitychange", update);
@@ -36,9 +33,7 @@ function observeForeground() {
 		void appWindow
 			.onFocusChanged(({ payload }) => {
 				if (disposed) return;
-				focusRevision++;
-				nativeFocused = payload;
-				update();
+				setFocused(payload);
 			})
 			.then(async (unlisten) => {
 				if (disposed) {
@@ -51,8 +46,7 @@ function observeForeground() {
 				const value = await appWindow.isFocused();
 				// A late initial query must not overwrite a newer focus event.
 				if (disposed || revision !== focusRevision) return;
-				nativeFocused = value;
-				update();
+				setFocused(value);
 			})
 			.catch(() => {});
 	}

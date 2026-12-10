@@ -146,6 +146,32 @@ test("shares native focus events and ignores a stale initial focus query", async
 	expect(native.unsubscriptions).toBe(1);
 });
 
+test("first WebView focus restores display cadence after opening in the background", async () => {
+	const { frames, focus } = clock();
+	focus.mockReturnValue(false);
+	native.enabled = true;
+	stops.push(startPlaybackUpdates(rs.fn()));
+	await Promise.resolve();
+	expect(frames.size).toBe(0);
+
+	window.dispatchEvent(new Event("focus"));
+	expect(frames.size).toBe(1);
+	native.resolveFocus?.(false);
+	await Promise.resolve();
+	expect(frames.size).toBe(1);
+});
+
+test("WebView focus can recover from an earlier native blur", async () => {
+	const { frames } = clock();
+	native.enabled = true;
+	stops.push(startPlaybackUpdates(rs.fn()));
+	await Promise.resolve();
+	native.handler?.({ payload: false });
+	expect(frames.size).toBe(0);
+	window.dispatchEvent(new Event("focus"));
+	expect(frames.size).toBe(1);
+});
+
 test("a focus change during an update cannot create duplicate background timers", () => {
 	const { frames } = clock();
 	let calls = 0;
