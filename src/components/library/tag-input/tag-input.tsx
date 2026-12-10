@@ -1,6 +1,7 @@
 import { Combobox } from "@base-ui/react/combobox";
 import { useEffect, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
+import { tagColorStyle } from "@/lib/trackTags";
 import { cn } from "@/lib/utils";
 import { TagBadge } from "../tag-badge";
 
@@ -181,7 +182,8 @@ export function TagInput({
 									<Combobox.Item
 										key={tag}
 										value={tag}
-										className="cursor-pointer rounded-md px-2.5 py-2 text-xs wrap-break-word data-highlighted:bg-primary/15 data-highlighted:text-primary"
+										style={tagColorStyle(tag)}
+										className="cursor-pointer rounded-md px-2.5 py-2 text-xs wrap-break-word text-(--tag-color) data-highlighted:bg-[color-mix(in_srgb,var(--tag-color)_10%,var(--surface-raised))]"
 									>
 										{tag}
 									</Combobox.Item>

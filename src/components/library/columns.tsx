@@ -8,7 +8,7 @@ import { TrackImportIndicator } from "@/components/library/track-import-indicato
 import { Button } from "@/components/ui/button";
 import type { dataTableFeatures } from "@/components/ui/data-table";
 import type { Song } from "@/lib/tauri/core/types";
-import { trackTags } from "@/lib/trackTags";
+import { tagColorStyle, trackTags } from "@/lib/trackTags";
 
 export type { Song };
 
@@ -54,7 +54,8 @@ const TagsCell = ({
 						key={tag}
 						variant="ghost"
 						type="button"
-						className="h-7 max-w-full rounded-full bg-surface-raised px-2 text-xs hover:bg-primary/15 aria-pressed:bg-primary/15 aria-pressed:text-primary"
+						style={tagColorStyle(tag)}
+						className="h-7 max-w-full rounded-full bg-surface-raised px-2 text-xs text-(--tag-color) hover:bg-[color-mix(in_srgb,var(--tag-color)_10%,var(--surface-raised))] hover:text-(--tag-color) aria-pressed:border-(--tag-color)"
 						aria-label={`Filter by ${tag}`}
 						aria-pressed={collectionTags.activeTag === tag}
 						title={`Filter by ${tag}`}
