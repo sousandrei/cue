@@ -1,10 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Music, RefreshCw, Search } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Music, RefreshCw, Search, X } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
 
 import { EmptyState } from "@/components/empty-state";
 import { Header } from "@/components/header";
-import { createColumns } from "@/components/library/columns";
+import { CollectionTags, createColumns } from "@/components/library/columns";
 import { Player } from "@/components/library/player";
 import { RekordboxConnection } from "@/components/library/rekordbox-connection";
 import { Button } from "@/components/ui/button";
@@ -16,6 +16,7 @@ import {
 	useAudioPlayerSelection,
 } from "@/hooks/useAudioPlayer";
 import { useLibrarySongs } from "@/hooks/useLibrarySongs";
+import { trackTags } from "@/lib/trackTags";
 
 export const Route = createFileRoute("/library")({
 	component: Library,
@@ -38,6 +39,8 @@ function ConnectedPlayer() {
 function Library() {
 	const player = useAudioPlayerSelection();
 	const [query, setQuery] = useState("");
+	const [activeTag, setActiveTag] = useState<string | null>(null);
+	const collectionSearch = useRef<HTMLInputElement>(null);
 	const {
 		songs,
 		loading,
@@ -73,10 +76,19 @@ function Library() {
 		],
 	);
 	const normalizedQuery = query.trim().toLocaleLowerCase();
-	const filteredSongs = songs.filter((song) =>
-		[song.title, song.artist, song.album, song.tags].some((value) =>
-			value?.toLocaleLowerCase().includes(normalizedQuery),
-		),
+	const suggestions = useMemo(
+		() =>
+			[...new Set(songs.flatMap((song) => trackTags(song.tags)))].sort((a, b) =>
+				a.localeCompare(b),
+			),
+		[songs],
+	);
+	const filteredSongs = songs.filter(
+		(song) =>
+			(!activeTag || trackTags(song.tags).includes(activeTag)) &&
+			[song.title, song.artist, song.album, song.tags].some((value) =>
+				value?.toLocaleLowerCase().includes(normalizedQuery),
+			),
 	);
 
 	return (
@@ -93,6 +105,7 @@ function Library() {
 								aria-hidden="true"
 							/>
 							<Input
+								ref={collectionSearch}
 								type="search"
 								aria-label="Search collection"
 								placeholder="Search tracks, artists, or tags"
@@ -130,6 +143,25 @@ function Library() {
 				className="flex min-h-0 min-w-0 flex-1 flex-col gap-4"
 			>
 				<ConnectedPlayer />
+				{activeTag && (
+					<div className="flex items-center gap-2 text-xs text-muted-foreground">
+						<span>Filtered by</span>
+						<Button
+							variant="outline"
+							type="button"
+							size="sm"
+							className="h-7 max-w-[75%] rounded-full border-primary/30 bg-primary/10 px-2.5 text-primary"
+							aria-label={`Clear ${activeTag} tag filter`}
+							onClick={() => {
+								setActiveTag(null);
+								collectionSearch.current?.focus();
+							}}
+						>
+							<span className="truncate">{activeTag}</span>
+							<X className="size-3.5" aria-hidden="true" />
+						</Button>
+					</div>
+				)}
 				{!loading && !songs.length ? (
 					<EmptyState
 						icon={Music}
@@ -137,16 +169,24 @@ function Library() {
 						description="Synced songs will appear here."
 					/>
 				) : (
-					<DataTable
-						fill
-						caption="Music collection"
-						columns={columns}
-						data={filteredSongs}
-						getRowId={(song) => song.id}
-						activeRowId={player.songId}
-						loading={loading}
-						emptyMessage="No tracks match your search."
-					/>
+					<CollectionTags.Provider
+						value={{ suggestions, activeTag, onFilter: setActiveTag }}
+					>
+						<DataTable
+							fill
+							caption="Music collection"
+							columns={columns}
+							data={filteredSongs}
+							getRowId={(song) => song.id}
+							activeRowId={player.songId}
+							loading={loading}
+							emptyMessage={
+								activeTag && !normalizedQuery
+									? "No tracks have this tag."
+									: "No tracks match your search."
+							}
+						/>
+					</CollectionTags.Provider>
 				)}
 			</section>
 		</Page>

@@ -7,14 +7,21 @@ import { TagInput } from "./tag-input";
 function Example({
 	onBlur,
 	initialTags = ["house"],
+	suggestions,
 }: {
 	onBlur: () => void;
 	initialTags?: string[];
+	suggestions?: string[];
 }) {
 	const [tags, setTags] = useState(initialTags);
 	return (
 		<div className="w-80 max-w-[calc(100vw-2rem)] space-y-4">
-			<TagInput tags={tags} onChange={setTags} onBlur={onBlur} />
+			<TagInput
+				tags={tags}
+				suggestions={suggestions}
+				onChange={setTags}
+				onBlur={onBlur}
+			/>
 			<Button variant="outline">Done editing</Button>
 			<p className="text-xs text-muted-foreground" role="status">
 				{tags.length} tags
@@ -32,7 +39,7 @@ type Story = StoryObj<typeof meta>;
 export const KeyboardEditing: Story = {
 	play: async ({ canvasElement, args }) => {
 		const canvas = within(canvasElement);
-		const input = canvas.getByRole("textbox", { name: "Add tag" });
+		const input = canvas.getByRole("combobox", { name: "Add tag" });
 		await userEvent.type(input, "techno{Enter}");
 		await expect(canvas.getByText("2 tags")).toBeVisible();
 		await userEvent.type(input, "techno{Enter}");
@@ -46,6 +53,25 @@ export const KeyboardEditing: Story = {
 		await expect(input).toHaveFocus();
 		await userEvent.click(canvas.getByRole("button", { name: "Done editing" }));
 		await expect(args.onBlur).toHaveBeenCalledOnce();
+	},
+};
+export const Suggestions: Story = {
+	args: { suggestions: ["Drum and Bass", "Drop and Bop", "house"] },
+	play: async ({ canvasElement, args }) => {
+		const canvas = within(canvasElement);
+		const page = within(canvasElement.ownerDocument.body);
+		const input = canvas.getByRole("combobox", { name: "Add tag" });
+		await userEvent.type(input, "D");
+		await expect(
+			await page.findByRole("option", { name: "Drum and Bass" }),
+		).toBeVisible();
+		await userEvent.click(page.getByRole("option", { name: "Drop and Bop" }));
+		await expect(canvas.getByText("Drop and Bop")).toBeVisible();
+		await expect(args.onBlur).not.toHaveBeenCalled();
+		await userEvent.type(input, "D{ArrowDown}{Enter}");
+		await expect(canvas.getByText("Drum and Bass")).toBeVisible();
+		await userEvent.type(input, "disco{Enter}");
+		await expect(canvas.getByText("disco")).toBeVisible();
 	},
 };
 export const LongTags: Story = {

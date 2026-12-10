@@ -1,3 +1,4 @@
+import { Combobox } from "@base-ui/react/combobox";
 import { useEffect, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
@@ -5,24 +6,44 @@ import { TagBadge } from "../tag-badge";
 
 interface TagInputProps {
 	tags: string[];
+	suggestions?: readonly string[];
 	onChange: (tags: string[]) => void;
 	onBlur?: () => void;
 	autoFocus?: boolean;
 }
 
-export function TagInput({ tags, onChange, onBlur, autoFocus }: TagInputProps) {
+export function TagInput({
+	tags,
+	suggestions = [],
+	onChange,
+	onBlur,
+	autoFocus,
+}: TagInputProps) {
 	const [inputValue, setInputValue] = useState("");
 	const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
 	const inputRef = useRef<HTMLInputElement>(null);
-	const containerRef = useRef<HTMLFieldSetElement>(null);
+	const [open, setOpen] = useState(false);
+	const highlighted = useRef<string | undefined>(undefined);
+	const query = inputValue.trim().toLocaleLowerCase();
+	const matches = query
+		? suggestions.filter(
+				(tag) => !tags.includes(tag) && tag.toLocaleLowerCase().includes(query),
+			)
+		: [];
 
-	const handleAddTag = () => {
-		const trimmedValue = inputValue.trim();
-		if (trimmedValue && !tags.includes(trimmedValue)) {
-			onChange([...tags, trimmedValue]);
+	const handleAddTag = (value: string) => {
+		const trimmedValue = value.trim();
+		const tag =
+			suggestions.find(
+				(suggestion) =>
+					suggestion.toLocaleLowerCase() === trimmedValue.toLocaleLowerCase(),
+			) ?? trimmedValue;
+		if (tag && !tag.includes(",") && !tags.includes(tag)) {
+			onChange([...tags, tag]);
 		}
 		setInputValue("");
 		setSelectedIndex(null);
+		setOpen(false);
 	};
 
 	const handleRemoveTag = (index: number) => {
@@ -43,11 +64,13 @@ export function TagInput({ tags, onChange, onBlur, autoFocus }: TagInputProps) {
 	};
 
 	const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+		if (e.nativeEvent.isComposing) return;
 		// If we are typing in the input
 		if (selectedIndex === null) {
 			if (e.key === "Enter") {
+				if (open && matches.length && highlighted.current) return;
 				e.preventDefault();
-				handleAddTag();
+				handleAddTag(inputValue);
 			} else if (e.key === "Backspace" && !inputValue && tags.length > 0) {
 				// Select the last tag when backspacing on empty input
 				e.preventDefault();
@@ -61,7 +84,7 @@ export function TagInput({ tags, onChange, onBlur, autoFocus }: TagInputProps) {
 				// Move focus to tags if cursor is at the start
 				e.preventDefault();
 				setSelectedIndex(tags.length - 1);
-			} else if (e.key === "Escape") {
+			} else if (e.key === "Escape" && !(open && matches.length)) {
 				inputRef.current?.blur();
 			}
 			return;
@@ -102,7 +125,6 @@ export function TagInput({ tags, onChange, onBlur, autoFocus }: TagInputProps) {
 
 	return (
 		<fieldset
-			ref={containerRef}
 			aria-label="Track tags"
 			className="flex min-h-10 w-full flex-wrap items-center gap-1.5 rounded-lg border border-input bg-background p-1.5 focus-within:outline-2 focus-within:outline-ring focus-within:outline-offset-2"
 			onBlur={(event) => {
@@ -122,19 +144,53 @@ export function TagInput({ tags, onChange, onBlur, autoFocus }: TagInputProps) {
 					<TagBadge tag={tag} onRemove={() => handleRemoveTag(index)} />
 				</span>
 			))}
-			<Input
-				ref={inputRef}
-				type="text"
-				aria-label="Add tag"
-				value={inputValue}
-				onChange={(e) => {
-					setSelectedIndex(null);
-					setInputValue(e.target.value);
+			<Combobox.Root
+				items={matches}
+				filter={null}
+				value={null}
+				inputValue={inputValue}
+				open={open && matches.length > 0}
+				openOnInputClick={false}
+				onOpenChange={setOpen}
+				onItemHighlighted={(tag) => {
+					highlighted.current = tag ?? undefined;
 				}}
-				onKeyDown={handleKeyDown}
-				placeholder={tags.length === 0 ? "Add tags..." : ""}
-				className="h-7 min-w-20 flex-1 border-0 bg-transparent px-1 text-xs focus-visible:outline-none"
-			/>
+				onInputValueChange={(value, details) => {
+					if (details.reason !== "input-change") return;
+					setSelectedIndex(null);
+					setInputValue(value);
+					setOpen(Boolean(value.trim()));
+				}}
+				onValueChange={(tag) => {
+					if (tag) handleAddTag(tag);
+				}}
+			>
+				<Combobox.Input
+					ref={inputRef}
+					render={<Input />}
+					aria-label="Add tag"
+					onKeyDown={handleKeyDown}
+					placeholder={tags.length === 0 ? "Add tags..." : ""}
+					className="h-7 min-w-20 flex-1 border-0 bg-transparent px-1 text-xs focus-visible:outline-none"
+				/>
+				<Combobox.Portal>
+					<Combobox.Positioner sideOffset={6} align="start" className="z-40">
+						<Combobox.Popup className="w-[max(10rem,var(--anchor-width))] max-w-[calc(100vw-2rem)] overflow-hidden rounded-lg bg-surface-raised text-foreground shadow-[0_8px_24px_-6px_#000a]">
+							<Combobox.List className="max-h-[min(13rem,var(--available-height))] overflow-auto p-1">
+								{(tag: string) => (
+									<Combobox.Item
+										key={tag}
+										value={tag}
+										className="cursor-pointer rounded-md px-2.5 py-2 text-xs wrap-break-word data-highlighted:bg-primary/15 data-highlighted:text-primary"
+									>
+										{tag}
+									</Combobox.Item>
+								)}
+							</Combobox.List>
+						</Combobox.Popup>
+					</Combobox.Positioner>
+				</Combobox.Portal>
+			</Combobox.Root>
 		</fieldset>
 	);
 }
