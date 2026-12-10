@@ -37,6 +37,22 @@ Cue checks for library changes automatically and manages every playlist inside t
 
 On Linux, you can use Collection and tags without Rekordbox support.
 
+## Use Cue with a local AI assistant
+
+While Cue is open, Codex and Claude Code can connect to `http://127.0.0.1:3217/mcp` over Streamable HTTP. They can find tracks, add or remove tags, edit titles, artists, and albums in Cue, queue a track download, check its progress, and delete tracks with confirmation. Any program on this computer can use the endpoint.
+
+**Codex**
+
+```sh
+codex mcp add cue --url http://127.0.0.1:3217/mcp
+```
+
+**Claude Code**
+
+```sh
+claude mcp add --transport http --scope user cue http://127.0.0.1:3217/mcp
+```
+
 ## Help and contributions
 
 [Report a problem or request a feature](https://github.com/sousandrei/cue/issues).

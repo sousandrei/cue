@@ -3,6 +3,7 @@ mod commands;
 mod config;
 mod db;
 mod download;
+mod mcp;
 mod playback;
 mod rekordbox;
 mod rekordbox_monitor;
@@ -67,6 +68,7 @@ async fn init_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>
     app.manage(download_manager);
     app.manage(rekordbox_monitor::Monitor::default());
     rekordbox_monitor::start(app.handle().clone());
+    mcp::start(app.handle().clone());
 
     // Now try to load config and initialize DB
     let config = match config::load_config() {

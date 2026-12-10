@@ -27,22 +27,39 @@ struct YtDlpOutput {
 }
 
 pub async fn get_metadata(app: AppHandle, url: String) -> Result<Vec<MetadataPayload>, String> {
+    fetch_metadata(app, url, false).await
+}
+
+pub async fn get_track_metadata(app: AppHandle, url: String) -> Result<MetadataPayload, String> {
+    let mut tracks = fetch_metadata(app, url, true).await?;
+    if tracks.len() != 1 {
+        return Err("Use a link to a single track".into());
+    }
+    tracks.pop().ok_or_else(|| "No metadata found".into())
+}
+
+async fn fetch_metadata(
+    app: AppHandle,
+    url: String,
+    single_track: bool,
+) -> Result<Vec<MetadataPayload>, String> {
     let (bin_dir, ytdlp_path) = match get_ytdlp_paths(&app) {
         Ok(paths) => paths,
         Err(e) => return Err(e.to_string()),
     };
 
-    let mut cmd = Command::new(ytdlp_path);
-    cmd.args([
+    let mut cmd = ytdlp_command(&ytdlp_path, &bin_dir);
+    cmd.kill_on_drop(true).args([
         "--ffmpeg-location",
         &bin_dir.to_string_lossy(),
         "--dump-json",
-        "--flat-playlist",
-        &url,
     ]);
-
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
+    if single_track {
+        cmd.args(["--no-playlist", "--playlist-end", "2"]);
+    } else {
+        cmd.arg("--flat-playlist");
+    }
+    cmd.args(["--", &url]);
 
     let output = cmd
         .output()
@@ -161,25 +178,27 @@ fn prepare_output_template(library_path: &str) -> Result<String, anyhow::Error> 
     ))
 }
 
+fn ytdlp_command(ytdlp_path: &Path, bin_dir: &Path) -> Command {
+    let mut cmd = Command::new(ytdlp_path);
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    if let Ok(path) = std::env::join_paths(
+        std::iter::once(bin_dir.to_path_buf()).chain(std::env::split_paths(&path)),
+    ) {
+        cmd.env("PATH", path);
+    }
+    cmd.args(["--js-runtimes", "bun"]);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
+
 fn construct_download_cmd(
     ytdlp_path: &Path,
     bin_dir: &Path,
     output_template: &str,
     url: &str,
 ) -> Command {
-    let mut cmd = Command::new(ytdlp_path);
-    let current_path = std::env::var_os("PATH").unwrap_or_default();
-    let mut new_path = bin_dir.to_string_lossy().to_string();
-
-    #[cfg(windows)]
-    new_path.push(';');
-
-    #[cfg(not(windows))]
-    new_path.push(':');
-
-    new_path.push_str(&current_path.to_string_lossy());
-
-    cmd.env("PATH", new_path);
+    let mut cmd = ytdlp_command(ytdlp_path, bin_dir);
     cmd.args([
         "--restrict-filenames",
         "-x",
@@ -189,10 +208,9 @@ fn construct_download_cmd(
         "320k",
         "--ffmpeg-location",
         &bin_dir.to_string_lossy(),
-        "--js-runtimes",
-        "bun",
         "--embed-thumbnail",
         "--embed-metadata",
+        "--no-playlist",
         "--compat-options",
         "no-youtube-unavailable-videos",
         "-o",
@@ -200,11 +218,9 @@ fn construct_download_cmd(
         "--newline",
         "--progress-template",
         "download-progress:%(progress._percent_str)s",
+        "--",
         url,
     ]);
-
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
 
     cmd
 }
@@ -215,7 +231,7 @@ async fn get_final_filename(
     output_template: &str,
     url: &str,
 ) -> Result<String, anyhow::Error> {
-    let mut cmd = Command::new(ytdlp_path);
+    let mut cmd = ytdlp_command(ytdlp_path, bin_dir);
     cmd.args([
         "--ffmpeg-location",
         &bin_dir.to_string_lossy(),
@@ -223,11 +239,10 @@ async fn get_final_filename(
         "-o",
         output_template,
         "--get-filename",
+        "--no-playlist",
+        "--",
         url,
     ]);
-
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
 
     let output = cmd.output().await?;
 
