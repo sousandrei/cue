@@ -8,10 +8,12 @@ function Example({
 	onBlur,
 	initialTags = ["house"],
 	suggestions,
+	autoFocus,
 }: {
 	onBlur: () => void;
 	initialTags?: string[];
 	suggestions?: string[];
+	autoFocus?: boolean;
 }) {
 	const [tags, setTags] = useState(initialTags);
 	return (
@@ -19,6 +21,7 @@ function Example({
 			<TagInput
 				tags={tags}
 				suggestions={suggestions}
+				autoFocus={autoFocus}
 				onChange={setTags}
 				onBlur={onBlur}
 			/>
@@ -72,6 +75,33 @@ export const Suggestions: Story = {
 		await expect(canvas.getByText("Drum and Bass")).toBeVisible();
 		await userEvent.type(input, "disco{Enter}");
 		await expect(canvas.getByText("disco")).toBeVisible();
+	},
+};
+export const SuggestionsOnOpen: Story = {
+	args: {
+		autoFocus: true,
+		suggestions: ["Drum and Bass", "Drop and Bop", "house"],
+	},
+	play: async ({ canvasElement, args }) => {
+		const canvas = within(canvasElement);
+		const page = within(canvasElement.ownerDocument.body);
+		const input = canvas.getByRole("combobox", { name: "Add tag" });
+		await expect(input).toHaveFocus();
+		await expect(page.queryByRole("option", { name: "house" })).toBeNull();
+		await userEvent.click(
+			await page.findByRole("option", { name: "Drop and Bop" }),
+		);
+		await expect(canvas.getByText("Drop and Bop")).toBeVisible();
+		await expect(args.onBlur).not.toHaveBeenCalled();
+		await userEvent.click(input);
+		await expect(
+			await page.findByRole("option", { name: "Drum and Bass" }),
+		).toBeVisible();
+		await expect(
+			page.queryByRole("option", { name: "Drop and Bop" }),
+		).toBeNull();
+		await userEvent.keyboard("{Escape}");
+		await expect(input).toHaveAttribute("aria-expanded", "false");
 	},
 };
 export const LongTags: Story = {
