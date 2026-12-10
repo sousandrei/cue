@@ -26,6 +26,7 @@ const first: Song = {
 const second = { ...first, id: "second", title: "Second" };
 function Harness() {
 	const player = useAudioPlayer();
+	const selection = useAudioPlayerSelection();
 	return (
 		<>
 			<button
@@ -38,6 +39,12 @@ function Harness() {
 			</button>
 			<button type="button" onClick={() => void player.loadSong(second)}>
 				Second
+			</button>
+			<button type="button" onClick={() => selection.playSong(first)}>
+				Play first
+			</button>
+			<button type="button" onClick={() => selection.playSong(second)}>
+				Play second
 			</button>
 			<button type="button" onClick={player.toggle}>
 				Toggle
@@ -120,6 +127,21 @@ test("loads paused and starts only from an explicit play action", async () => {
 	fireEvent.click(screen.getByText("Second"));
 	await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
 	expect(play).toHaveBeenCalledTimes(1);
+});
+test("row playback starts the first track and switches to the next track in one click", async () => {
+	const service = new MockTauriService();
+	rs.spyOn(service, "getSongAudioUrl").mockImplementation(
+		async (id) => `${id}.mp3`,
+	);
+	const { load, play } = setup(service);
+	fireEvent.click(screen.getByText("Play first"));
+	await waitFor(() => expect(play).toHaveBeenCalledTimes(1));
+	fireEvent.click(screen.getByText("Play second"));
+	await waitFor(() => expect(play).toHaveBeenCalledTimes(2));
+	expect(load.mock.calls.map(([url]) => url)).toEqual([
+		"first.mp3",
+		"second.mp3",
+	]);
 });
 test("ignores out-of-order track URL requests", async () => {
 	const service = new MockTauriService();
