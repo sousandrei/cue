@@ -15,6 +15,8 @@ struct JobState {
 
 pub struct DownloadManager {
     jobs: Mutex<Vec<JobState>>,
+    // Keep enqueue and track deletion from racing for the same library file.
+    pub(crate) library_operation: tokio::sync::Mutex<()>,
 }
 
 type ProcessOutput = (
@@ -28,6 +30,7 @@ impl DownloadManager {
     pub fn new() -> Self {
         Self {
             jobs: Mutex::new(Vec::new()),
+            library_operation: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -36,7 +39,16 @@ impl DownloadManager {
         id: &str,
         cmd: &mut Command,
     ) -> Result<ProcessOutput, anyhow::Error> {
-        let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+        let mut jobs = self.jobs.lock().unwrap();
+        let job = jobs
+            .iter_mut()
+            .find(|job| job.job.id == id)
+            .ok_or_else(|| anyhow::anyhow!("Download cancelled"))?;
+        let mut child = cmd
+            .kill_on_drop(true)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
 
         let (tx, rx) = oneshot::channel();
 
@@ -52,12 +64,7 @@ impl DownloadManager {
             .ok_or_else(|| anyhow::anyhow!("Failed to capture stderr"))?;
         let stderr_reader = BufReader::new(stderr);
 
-        {
-            let mut jobs = self.jobs.lock().unwrap();
-            if let Some(job_state) = jobs.iter_mut().find(|j| j.job.id == id) {
-                job_state.cancel_tx = Some(tx);
-            }
-        }
+        job.cancel_tx = Some(tx);
 
         Ok((child, stdout_reader, stderr_reader, rx))
     }
@@ -78,9 +85,16 @@ impl DownloadManager {
         }
     }
 
-    pub fn add_job(&self, app: &AppHandle, job: DownloadJob) {
+    pub fn add_job(&self, app: &AppHandle, job: DownloadJob) -> Result<(), String> {
         {
             let mut jobs = self.jobs.lock().unwrap();
+            if jobs
+                .iter()
+                .any(|entry| entry.job.id == job.id && is_active(&entry.job.status))
+            {
+                return Err("Song is already queued for download".into());
+            }
+            jobs.retain(|entry| entry.job.id != job.id);
             jobs.push(JobState {
                 job,
                 cancel_tx: None,
@@ -88,6 +102,24 @@ impl DownloadManager {
         }
         self.emit_update(app);
         self.trigger_processing(app);
+        Ok(())
+    }
+
+    pub fn is_active(&self, id: &str) -> bool {
+        self.jobs
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|entry| entry.job.id == id && is_active(&entry.job.status))
+    }
+
+    pub fn get_job(&self, id: &str) -> Option<DownloadJob> {
+        self.jobs
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|entry| entry.job.id == id)
+            .map(|entry| entry.job.clone())
     }
 
     pub fn get_jobs(&self) -> Vec<DownloadJob> {
@@ -158,11 +190,15 @@ impl DownloadManager {
     }
 }
 
+fn is_active(status: &str) -> bool {
+    matches!(status, "queued" | "pending" | "downloading")
+}
+
 async fn process_download_queue(app: AppHandle) {
     let manager = app.state::<DownloadManager>();
 
     let next_job_info = {
-        let jobs_guard = manager.jobs.lock().unwrap();
+        let mut jobs_guard = manager.jobs.lock().unwrap();
         let is_processing = jobs_guard
             .iter()
             .any(|j| j.job.status == "pending" || j.job.status == "downloading");
@@ -172,32 +208,31 @@ async fn process_download_queue(app: AppHandle) {
         }
 
         jobs_guard
-            .iter()
+            .iter_mut()
             .find(|j| j.job.status == "queued")
-            .map(|j| (j.job.id.clone(), j.job.url.clone(), j.job.metadata.clone()))
+            .map(|j| {
+                j.job.status = "pending".into();
+                (j.job.id.clone(), j.job.url.clone(), j.job.metadata.clone())
+            })
     };
 
-    if next_job_info.is_none() {
+    let Some((id, url, metadata)) = next_job_info else {
         return;
-    }
-
-    let (id, url, metadata) = next_job_info.unwrap();
-
-    {
-        let mut jobs_guard = manager.jobs.lock().unwrap();
-        if let Some(job_state) = jobs_guard.iter_mut().find(|j| j.job.id == id) {
-            job_state.job.status = "pending".into();
-        }
-    }
+    };
     manager.emit_update(&app);
 
     let config_state = app.state::<crate::config::ConfigState>();
     let library_path = {
         let config_guard = config_state.lock().unwrap();
-        config_guard.as_ref().unwrap().library_path.clone()
+        config_guard
+            .as_ref()
+            .map(|config| config.library_path.clone())
     };
 
-    let result = run_download(url, id.clone(), app.clone(), library_path, metadata).await;
+    let result = match library_path {
+        Some(path) => run_download(url, id.clone(), app.clone(), path, metadata).await,
+        None => Err(anyhow::anyhow!("Config not initialized")),
+    };
 
     if let Err(e) = result {
         let error_msg = e.to_string();
@@ -213,8 +248,8 @@ async fn process_download_queue(app: AppHandle) {
                 is_cancelled,
             },
         );
+    } else {
+        manager.update_job_status(&app, &id, "completed", 100.0);
     }
-
-    manager.update_job_status(&app, &id, "completed", 100.0);
     manager.trigger_processing(&app);
 }

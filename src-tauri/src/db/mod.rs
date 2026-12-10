@@ -70,21 +70,23 @@ impl Database {
         Ok(song)
     }
 
-    #[allow(dead_code)]
-    pub async fn edit_song(&self, song: &Song) -> Result<(), sqlx::Error> {
-        sqlx::query(include_str!("../../queries/edit_song.sql"))
-            .bind(&song.title)
-            .bind(&song.artist)
-            .bind(&song.album)
-            .bind(&song.filename)
-            .bind(&song.source_url)
-            .bind(&song.tags)
-            .bind(&song.id)
-            .execute(&self.pool)
+    pub async fn edit_song_metadata(
+        &self,
+        id: &str,
+        title: Option<&str>,
+        artist: Option<&str>,
+        album: Option<&str>,
+    ) -> Result<Song, sqlx::Error> {
+        let song = sqlx::query_as::<_, Song>(include_str!("../../queries/edit_song.sql"))
+            .bind(title)
+            .bind(artist)
+            .bind(album)
+            .bind(id)
+            .fetch_one(&self.pool)
             .await?;
 
         bump_revision();
-        Ok(())
+        Ok(song)
     }
 
     pub async fn update_song_tags(&self, id: &str, tags: &str) -> Result<(), sqlx::Error> {
@@ -96,6 +98,76 @@ impl Database {
 
         bump_revision();
         Ok(())
+    }
+
+    pub async fn change_song_tag(
+        &self,
+        id: &str,
+        tag: &str,
+        add: bool,
+    ) -> Result<Song, sqlx::Error> {
+        // Lock writes before reading so simultaneous requests see each other's changes.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut song = sqlx::query_as::<_, Song>(include_str!("../../queries/get_song_by_id.sql"))
+            .bind(id)
+            .fetch_one(&mut *tx)
+            .await?;
+        let mut tags: Vec<_> = song
+            .tags
+            .as_deref()
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|tag| !tag.is_empty())
+            .collect();
+        let changed = if add {
+            if tags.contains(&tag) {
+                false
+            } else {
+                tags.push(tag);
+                true
+            }
+        } else {
+            let count = tags.len();
+            tags.retain(|entry| *entry != tag);
+            tags.len() != count
+        };
+        if changed {
+            let tags = tags.join(", ");
+            sqlx::query(include_str!("../../queries/update_song_tags.sql"))
+                .bind(&tags)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+            song.tags = Some(tags);
+        }
+        tx.commit().await?;
+        if changed {
+            bump_revision();
+        }
+        Ok(song)
+    }
+
+    pub async fn find_tracks(
+        &self,
+        query: &str,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<Song>, sqlx::Error> {
+        sqlx::query_as::<_, Song>(
+            "SELECT id, title, artist, album, filename, source_url, tags FROM songs
+             WHERE instr(lower(title), lower(?1)) > 0
+                OR instr(lower(artist), lower(?1)) > 0
+                OR instr(lower(album), lower(?1)) > 0
+                OR instr(lower(tags), lower(?1)) > 0
+             ORDER BY artist COLLATE NOCASE, title COLLATE NOCASE, id
+             LIMIT ?2 OFFSET ?3",
+        )
+        .bind(query)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(&self.pool)
+        .await
     }
 
     pub async fn get_songs(&self) -> Result<Vec<Song>, sqlx::Error> {
@@ -221,5 +293,41 @@ mod tests {
             .unwrap();
         let saved = db.get_song_by_id(&song.id).await.unwrap().unwrap();
         assert_eq!(saved.tags.as_deref(), Some("house,warm-up"));
+    }
+
+    #[tokio::test]
+    async fn track_edits_survive_concurrent_tag_changes_and_redownload() {
+        let db = setup_test_db("track_edits").await;
+        let mut song = Song {
+            id: "track".into(),
+            title: "Original".into(),
+            artist: "Artist".into(),
+            album: Some("Album".into()),
+            filename: "old.mp3".into(),
+            source_url: None,
+            tags: Some("house, warm-up".into()),
+        };
+        db.add_song(&song).await.unwrap();
+
+        tokio::try_join!(
+            db.change_song_tag(&song.id, "late night", true),
+            db.change_song_tag(&song.id, "house", false),
+            db.edit_song_metadata(&song.id, Some("Edited"), None, Some("")),
+        )
+        .unwrap();
+        db.change_song_tag(&song.id, "late night", true)
+            .await
+            .unwrap();
+
+        song.filename = "fresh.mp3".into();
+        db.add_song(&song).await.unwrap();
+        let mut matches = db.find_tracks("LATE NIGHT", 5, 0).await.unwrap();
+        assert_eq!(matches.len(), 1);
+        let saved = matches.pop().unwrap();
+        assert_eq!(saved.filename, "fresh.mp3");
+        assert_eq!(saved.title, "Edited");
+        assert_eq!(saved.artist, "Artist");
+        assert_eq!(saved.album, None);
+        assert_eq!(saved.tags.as_deref(), Some("warm-up, late night"));
     }
 }

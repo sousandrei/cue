@@ -118,10 +118,11 @@ pub async fn get_rekordbox_status(
 #[command]
 pub async fn remove_song(
     db_state: State<'_, DbState>,
-    cfg_state: State<'_, ConfigState>,
     id: String,
     app: AppHandle,
 ) -> Result<(), String> {
+    let manager = app.state::<download::DownloadManager>();
+    let _operation = manager.library_operation.lock().await;
     let db = {
         let db_guard = db_state.lock().unwrap();
         db_guard.clone().ok_or("Database not initialized")?
@@ -133,23 +134,27 @@ pub async fn remove_song(
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "Song not found".to_string())?;
 
-    let library_path = {
-        let config_guard = cfg_state.lock().unwrap();
-        let config = config_guard.as_ref().ok_or("Config not initialized")?;
-        config.library_path.clone()
-    };
+    if manager.is_active(&id) {
+        return Err("Finish or cancel the download before deleting this song".into());
+    }
 
-    let file_path = std::path::Path::new(&library_path)
+    let filename = std::path::Path::new(&song.filename);
+    if filename.file_name() != Some(filename.as_os_str()) {
+        return Err("Invalid song filename".into());
+    }
+    let file_path = std::path::Path::new(&db.library_path)
         .join("Songs")
-        .join(&song.filename);
+        .join(filename);
 
-    // Delete the file from the filesystem
-    if let Err(e) = std::fs::remove_file(&file_path) {
-        eprintln!("Failed to delete file {}: {}", file_path.display(), e);
+    if let Err(error) = tokio::fs::remove_file(file_path).await {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            return Err(format!("Could not delete the audio file: {error}"));
+        }
     }
 
     db.remove_song(&id).await.map_err(|e| e.to_string())?;
-    app.emit("library://updated", ()).map_err(|e| e.to_string())
+    let _ = app.emit("library://updated", ());
+    Ok(())
 }
 
 #[command]
@@ -194,6 +199,17 @@ pub async fn add_to_queue(
     id: String,
     metadata: MetadataPayload,
 ) -> Result<(), String> {
+    let _operation = manager.library_operation.lock().await;
+    queue_track(&app, &manager, url, id, metadata)
+}
+
+pub fn queue_track(
+    app: &AppHandle,
+    manager: &download::DownloadManager,
+    url: String,
+    id: String,
+    metadata: MetadataPayload,
+) -> Result<(), String> {
     let job = DownloadJob {
         id,
         title: format!("{} - {}", metadata.artist, metadata.title),
@@ -204,8 +220,7 @@ pub async fn add_to_queue(
         metadata,
         logs: Vec::new(),
     };
-    manager.add_job(&app, job);
-    Ok(())
+    manager.add_job(app, job)
 }
 
 #[command]
@@ -327,18 +342,7 @@ pub async fn sync_song(
     manager: State<'_, download::DownloadManager>,
     id: String,
 ) -> Result<(), String> {
-    // Guard: don't re-queue if already active
-    let active_statuses = ["queued", "pending", "downloading"];
-    {
-        let jobs = manager.get_jobs();
-        if jobs
-            .iter()
-            .any(|j| j.id == id && active_statuses.contains(&j.status.as_str()))
-        {
-            return Err("Song is already queued for download".into());
-        }
-    }
-
+    let _operation = manager.library_operation.lock().await;
     let db = {
         let db_guard = db_state.lock().unwrap();
         db_guard.clone().ok_or("Database not initialized")?
@@ -364,19 +368,7 @@ pub async fn sync_song(
         duration: None,
     };
 
-    let job = DownloadJob {
-        id: id.clone(),
-        title: format!("{} - {}", metadata.artist, metadata.title),
-        progress: 0.0,
-        status: "queued".into(),
-        detailed_status: None,
-        url,
-        metadata,
-        logs: Vec::new(),
-    };
-
-    manager.add_job(&app, job);
-    Ok(())
+    queue_track(&app, &manager, url, id, metadata)
 }
 
 #[command]
