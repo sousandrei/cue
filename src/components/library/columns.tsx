@@ -1,6 +1,6 @@
 import type { ColumnDef } from "@tanstack/react-table";
 import { AlertCircle, Play, Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
 
 import { TagBadge } from "@/components/library/tag-badge";
 import { TagInput } from "@/components/library/tag-input";
@@ -8,8 +8,15 @@ import { TrackImportIndicator } from "@/components/library/track-import-indicato
 import { Button } from "@/components/ui/button";
 import type { dataTableFeatures } from "@/components/ui/data-table";
 import type { Song } from "@/lib/tauri/core/types";
+import { trackTags } from "@/lib/trackTags";
 
 export type { Song };
+
+export const CollectionTags = createContext<{
+	suggestions: readonly string[];
+	activeTag: string | null;
+	onFilter: (tag: string) => void;
+} | null>(null);
 
 const TagsCell = ({
 	song,
@@ -19,11 +26,9 @@ const TagsCell = ({
 	onUpdate: (id: string, tags: string) => void;
 }) => {
 	const [isEditing, setIsEditing] = useState(false);
+	const collectionTags = useContext(CollectionTags);
 
-	const tags = (song.tags || "")
-		.split(",")
-		.map((t) => t.trim())
-		.filter((t) => t.length > 0);
+	const tags = trackTags(song.tags);
 
 	const handleTagsChange = (newTags: string[]) => {
 		onUpdate(song.id, newTags.join(","));
@@ -34,6 +39,7 @@ const TagsCell = ({
 			<TagInput
 				autoFocus
 				tags={tags}
+				suggestions={collectionTags?.suggestions}
 				onChange={handleTagsChange}
 				onBlur={() => setIsEditing(false)}
 			/>
@@ -41,22 +47,42 @@ const TagsCell = ({
 	}
 
 	return (
-		<Button
-			variant="ghost"
-			type="button"
-			className="group h-auto min-h-9 w-full flex-wrap justify-start gap-1.5 whitespace-normal px-1 text-left"
-			onClick={() => setIsEditing(true)}
-			aria-label={`Edit tags for ${song.title}`}
-		>
-			{tags.length > 0 ? (
-				tags.map((tag) => <TagBadge key={tag} tag={tag} />)
-			) : (
-				<span className="ml-1 text-xs text-muted-foreground">Add tags...</span>
+		<div className="flex min-h-9 flex-wrap items-center gap-1.5">
+			{tags.map((tag) =>
+				collectionTags ? (
+					<Button
+						key={tag}
+						variant="ghost"
+						type="button"
+						className="h-7 max-w-full rounded-full bg-surface-raised px-2 text-xs hover:bg-primary/15 aria-pressed:bg-primary/15 aria-pressed:text-primary"
+						aria-label={`Filter by ${tag}`}
+						aria-pressed={collectionTags.activeTag === tag}
+						title={`Filter by ${tag}`}
+						onClick={() => collectionTags.onFilter(tag)}
+					>
+						<span className="truncate">{tag}</span>
+					</Button>
+				) : (
+					<TagBadge key={tag} tag={tag} />
+				),
 			)}
-			<div className="opacity-0 group-hover:opacity-100 transition-opacity ml-auto mr-1">
-				<Plus className="h-3 w-3 text-muted-foreground" />
-			</div>
-		</Button>
+			<Button
+				variant="ghost"
+				type="button"
+				size={tags.length ? "icon" : "sm"}
+				className={
+					tags.length
+						? "size-7 text-muted-foreground"
+						: "px-2 text-xs text-muted-foreground"
+				}
+				onClick={() => setIsEditing(true)}
+				aria-label={`Edit tags for ${song.title}`}
+				title="Edit tags"
+			>
+				<Plus className="size-3" aria-hidden="true" />
+				{tags.length === 0 && "Add tags"}
+			</Button>
+		</div>
 	);
 };
 
