@@ -23,14 +23,12 @@ export function TagInput({
 	const [inputValue, setInputValue] = useState("");
 	const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
 	const inputRef = useRef<HTMLInputElement>(null);
-	const [open, setOpen] = useState(false);
+	const [open, setOpen] = useState(Boolean(autoFocus));
 	const highlighted = useRef<string | undefined>(undefined);
 	const query = inputValue.trim().toLocaleLowerCase();
-	const matches = query
-		? suggestions.filter(
-				(tag) => !tags.includes(tag) && tag.toLocaleLowerCase().includes(query),
-			)
-		: [];
+	const matches = suggestions.filter(
+		(tag) => !tags.includes(tag) && tag.toLocaleLowerCase().includes(query),
+	);
 
 	const handleAddTag = (value: string) => {
 		const trimmedValue = value.trim();
@@ -151,7 +149,7 @@ export function TagInput({
 				value={null}
 				inputValue={inputValue}
 				open={open && matches.length > 0}
-				openOnInputClick={false}
+				openOnInputClick
 				onOpenChange={setOpen}
 				onItemHighlighted={(tag) => {
 					highlighted.current = tag ?? undefined;
@@ -160,7 +158,7 @@ export function TagInput({
 					if (details.reason !== "input-change") return;
 					setSelectedIndex(null);
 					setInputValue(value);
-					setOpen(Boolean(value.trim()));
+					setOpen(true);
 				}}
 				onValueChange={(tag) => {
 					if (tag) handleAddTag(tag);
