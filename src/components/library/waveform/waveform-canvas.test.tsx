@@ -5,6 +5,9 @@ import { WaveformCanvas } from "./waveform-canvas";
 
 test("keeps one frame loop across clock updates and reads the latest view and callbacks", () => {
 	const focus = rs.spyOn(document, "hasFocus").mockReturnValue(true);
+	const visibility = rs
+		.spyOn(document, "visibilityState", "get")
+		.mockReturnValue("visible");
 	const frames = new Map<number, FrameRequestCallback>();
 	let nextId = 0;
 	const request = rs
@@ -71,8 +74,14 @@ test("keeps one frame loop across clock updates and reads the latest view and ca
 		expect(canvas.getAnimations()).toHaveLength(1);
 		focus.mockReturnValue(false);
 		fireEvent.blur(window);
-		expect(canvas.getAnimations()).toHaveLength(0);
+		expect(canvas.getAnimations()).toHaveLength(1);
 		expect(frames.size).toBe(0);
+		visibility.mockReturnValue("hidden");
+		fireEvent(document, new Event("visibilitychange"));
+		expect(canvas.getAnimations()).toHaveLength(0);
+		visibility.mockReturnValue("visible");
+		fireEvent(document, new Event("visibilitychange"));
+		expect(canvas.getAnimations()).toHaveLength(1);
 		focus.mockReturnValue(true);
 		fireEvent.focus(window);
 		expect(canvas.getAnimations()).toHaveLength(1);
@@ -98,6 +107,7 @@ test("keeps one frame loop across clock updates and reads the latest view and ca
 		observe.mockRestore();
 		disconnect.mockRestore();
 		focus.mockRestore();
+		visibility.mockRestore();
 	}
 });
 

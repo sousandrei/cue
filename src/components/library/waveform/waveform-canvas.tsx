@@ -33,12 +33,7 @@ export function WaveformCanvas({
 	const animating = Boolean(playing && getPosition);
 	// Read current playback/view props without tearing down the frame loop at 10Hz.
 	const draw = useEffectEvent(
-		(
-			width: number,
-			height: number,
-			frameTime?: number,
-			foreground?: boolean,
-		) => {
+		(width: number, height: number, frameTime?: number, visible?: boolean) => {
 			const renderer = rendererRef.current;
 			if (!renderer) return;
 			const position = getPosition?.(frameTime);
@@ -57,7 +52,7 @@ export function WaveformCanvas({
 				height,
 				pixelRatio: window.devicePixelRatio || 1,
 				frameTime:
-					animating && follow && foreground !== false ? frameTime : undefined,
+					animating && follow && visible !== false ? frameTime : undefined,
 			});
 			if (position !== undefined) onFrame?.(view.start, view.end, position);
 		},
@@ -71,8 +66,8 @@ export function WaveformCanvas({
 		rendererRef.current = renderer;
 		let width = surface.clientWidth;
 		let height = surface.clientHeight;
-		const paint = (frameTime?: number, foreground?: boolean) =>
-			draw(width, height, frameTime, foreground);
+		const paint = (frameTime?: number, visible?: boolean) =>
+			draw(width, height, frameTime, visible);
 		redrawRef.current = paint;
 		const observer = new ResizeObserver(() => {
 			// Measure only on resize, not after the overview's style writes every frame.

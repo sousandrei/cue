@@ -1,9 +1,11 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
-const BACKGROUND_INTERVAL = 200;
-const listeners = new Set<(foreground: boolean) => void>();
-let foreground = true;
+const UNFOCUSED_INTERVAL = 1000 / 30;
+const HIDDEN_INTERVAL = 200;
+type WindowActivity = "focused" | "visible" | "hidden";
+const listeners = new Set<(activity: WindowActivity) => void>();
+let activity: WindowActivity = "focused";
 let stopObserving: (() => void) | undefined;
 
 function observeForeground() {
@@ -12,10 +14,15 @@ function observeForeground() {
 	let focusRevision = 0;
 	let unlistenNative: (() => void) | undefined;
 	const update = () => {
-		const next = document.visibilityState !== "hidden" && focused;
-		if (next === foreground) return;
-		foreground = next;
-		for (const listener of listeners) listener(foreground);
+		const next =
+			document.visibilityState === "hidden"
+				? "hidden"
+				: focused
+					? "focused"
+					: "visible";
+		if (next === activity) return;
+		activity = next;
+		for (const listener of listeners) listener(activity);
 	};
 	const setFocused = (value: boolean) => {
 		focusRevision++;
@@ -60,10 +67,10 @@ function observeForeground() {
 }
 
 /** One shared focus/visibility subscription for the waveform and playback clock. */
-function subscribeForeground(listener: (foreground: boolean) => void) {
+function subscribeWindowActivity(listener: (activity: WindowActivity) => void) {
 	if (listeners.size === 0) stopObserving = observeForeground();
 	listeners.add(listener);
-	listener(foreground);
+	listener(activity);
 	return () => {
 		listeners.delete(listener);
 		if (listeners.size === 0) {
@@ -73,15 +80,15 @@ function subscribeForeground(listener: (foreground: boolean) => void) {
 	};
 }
 
-/** Display cadence by default, or a fixed foreground interval for React labels.
- * Inactive/hidden windows use at most 5 updates/sec, without a busy rAF loop. */
+/** Animate at display cadence when focused, around 30 FPS when visible, and 5 Hz when hidden.
+ * React labels keep their requested interval and slow to 5 Hz when hidden. */
 export function startPlaybackUpdates(
-	update: (frameTime: number, foreground: boolean) => void,
+	update: (frameTime: number, visible: boolean) => void,
 	foregroundInterval?: number,
 ) {
 	let frame: number | undefined;
 	let timer: number | undefined;
-	let active = true;
+	let windowActivity: WindowActivity = "focused";
 	let stopped = false;
 	const cancel = () => {
 		if (frame !== undefined) cancelAnimationFrame(frame);
@@ -91,25 +98,27 @@ export function startPlaybackUpdates(
 	};
 	const schedule = () => {
 		if (stopped || frame !== undefined || timer !== undefined) return;
-		if (active && foregroundInterval === undefined)
+		if (windowActivity === "focused" && foregroundInterval === undefined)
 			frame = requestAnimationFrame(tick);
-		else
-			timer = window.setTimeout(
-				tick,
-				active ? foregroundInterval : BACKGROUND_INTERVAL,
-			);
+		else {
+			const interval =
+				windowActivity === "hidden"
+					? HIDDEN_INTERVAL
+					: (foregroundInterval ?? UNFOCUSED_INTERVAL);
+			timer = window.setTimeout(tick, interval);
+		}
 	};
 	const tick = (frameTime = performance.now()) => {
 		frame = undefined;
 		timer = undefined;
-		update(frameTime, active);
+		update(frameTime, windowActivity !== "hidden");
 		schedule();
 	};
-	const unsubscribe = subscribeForeground((value) => {
-		active = value;
+	const unsubscribe = subscribeWindowActivity((value) => {
+		windowActivity = value;
 		cancel();
 		// Read the audio clock immediately on return; never replay missed frames.
-		update(performance.now(), active);
+		update(performance.now(), windowActivity !== "hidden");
 		schedule();
 	});
 	return () => {

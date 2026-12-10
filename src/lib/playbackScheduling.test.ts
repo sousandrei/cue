@@ -69,7 +69,7 @@ function clock() {
 	return { frames, visibility, focus };
 }
 
-test("switches from display frames to 5Hz timers on blur and refreshes immediately on focus", () => {
+test("switches from display frames to 30Hz timers on blur and refreshes immediately on focus", () => {
 	const { frames } = clock();
 	const update = rs.fn();
 	const stop = startPlaybackUpdates(update);
@@ -79,9 +79,9 @@ test("switches from display frames to 5Hz timers on blur and refreshes immediate
 	expect(frames.size).toBe(0);
 	const backgroundCalls = update.mock.calls.length;
 	rs.advanceTimersByTime(1000);
-	expect(update.mock.calls.length - backgroundCalls).toBe(5);
+	expect(update.mock.calls.length - backgroundCalls).toBe(30);
 	window.dispatchEvent(new Event("focus"));
-	expect(update.mock.calls.length).toBe(backgroundCalls + 6);
+	expect(update.mock.calls.length).toBe(backgroundCalls + 31);
 	expect(frames.size).toBe(1);
 	const resumedCalls = update.mock.calls.length;
 	rs.advanceTimersByTime(1000);
@@ -108,8 +108,8 @@ test("hidden windows stay throttled even if focus events arrive", () => {
 	expect(frames.size).toBe(1);
 });
 
-test("React clock updates also fall from 10Hz to 5Hz without leaving a foreground timer", () => {
-	clock();
+test("React clock stays at 10Hz while visible and falls to 5Hz when hidden", () => {
+	const { visibility } = clock();
 	const update = rs.fn();
 	stops.push(startPlaybackUpdates(update, 100));
 	const initial = update.mock.calls.length;
@@ -118,7 +118,14 @@ test("React clock updates also fall from 10Hz to 5Hz without leaving a foregroun
 	window.dispatchEvent(new Event("blur"));
 	const blurred = update.mock.calls.length;
 	rs.advanceTimersByTime(1000);
-	expect(update.mock.calls.length - blurred).toBe(5);
+	expect(update.mock.calls.length - blurred).toBe(10);
+	visibility.mockReturnValue("hidden");
+	document.dispatchEvent(new Event("visibilitychange"));
+	const hidden = update.mock.calls.length;
+	rs.advanceTimersByTime(1000);
+	expect(update.mock.calls.length - hidden).toBe(5);
+	visibility.mockReturnValue("visible");
+	document.dispatchEvent(new Event("visibilitychange"));
 	window.dispatchEvent(new Event("focus"));
 	const focused = update.mock.calls.length;
 	rs.advanceTimersByTime(1000);
@@ -188,7 +195,7 @@ test("a focus change during an update cannot create duplicate background timers"
 	expect(frames.size).toBe(0);
 	const backgroundCalls = calls;
 	rs.advanceTimersByTime(1000);
-	expect(calls - backgroundCalls).toBe(5);
+	expect(calls - backgroundCalls).toBe(30);
 });
 
 for (const focused of [true, false]) {
@@ -212,7 +219,7 @@ for (const focused of [true, false]) {
 		expect(frames.size).toBe(focused ? 1 : 0);
 		const calls = update.mock.calls.length;
 		rs.advanceTimersByTime(1000);
-		expect(update.mock.calls.length - calls).toBe(focused ? 0 : 5);
+		expect(update.mock.calls.length - calls).toBe(focused ? 0 : 30);
 	});
 }
 
