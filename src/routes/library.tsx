@@ -16,7 +16,7 @@ import {
 	useAudioPlayerSelection,
 } from "@/hooks/useAudioPlayer";
 import { useLibrarySongs } from "@/hooks/useLibrarySongs";
-import { trackTags } from "@/lib/trackTags";
+import { tagColorStyle, trackTags } from "@/lib/trackTags";
 
 export const Route = createFileRoute("/library")({
 	component: Library,
@@ -150,7 +150,8 @@ function Library() {
 							variant="outline"
 							type="button"
 							size="sm"
-							className="h-7 max-w-[75%] rounded-full border-primary/30 bg-primary/10 px-2.5 text-primary"
+							style={tagColorStyle(activeTag)}
+							className="h-7 max-w-[75%] rounded-full border-(--tag-color) bg-surface-raised px-2.5 text-(--tag-color) hover:border-(--tag-color) hover:bg-[color-mix(in_srgb,var(--tag-color)_10%,var(--surface-raised))]"
 							aria-label={`Clear ${activeTag} tag filter`}
 							onClick={() => {
 								setActiveTag(null);
