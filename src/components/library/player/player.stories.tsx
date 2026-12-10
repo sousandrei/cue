@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react";
 import { useState } from "react";
 import { exampleAnalysis } from "@/test/analysis";
+import { expect, userEvent, within } from "@/test/story";
 import { Player } from "./player";
 
 const meta = {
@@ -68,4 +69,44 @@ export const WithWaveform: Story = {
 };
 export const AnalysisUnavailable: Story = {
 	args: { analysis: null, analysisStatus: "unavailable" },
+};
+
+export const StableHeightWhileSwitching: Story = {
+	render: (args) => {
+		const [status, setStatus] = useState<"ready" | "loading" | "unavailable">(
+			"ready",
+		);
+		return (
+			<>
+				<Player
+					{...args}
+					analysis={status === "ready" ? exampleAnalysis : null}
+					analysisStatus={status}
+				/>
+				<button type="button" onClick={() => setStatus("loading")}>
+					Load next track
+				</button>
+				<button type="button" onClick={() => setStatus("unavailable")}>
+					Finish without waveform
+				</button>
+			</>
+		);
+	},
+	play: async ({ canvasElement }) => {
+		const canvas = within(canvasElement);
+		const player = canvas.getByRole("region", { name: "Track player" });
+		const height = player.getBoundingClientRect().height;
+		await userEvent.click(
+			canvas.getByRole("button", { name: "Load next track" }),
+		);
+		await expect(canvas.getByText("Loading waveform…")).toBeVisible();
+		await expect(player.getBoundingClientRect().height).toBe(height);
+		await userEvent.click(
+			canvas.getByRole("button", { name: "Finish without waveform" }),
+		);
+		await expect(
+			canvas.getByRole("slider", { name: "Playback position" }),
+		).toBeVisible();
+		await expect(player.getBoundingClientRect().height).toBe(height);
+	},
 };

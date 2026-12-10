@@ -92,6 +92,8 @@ export function Player({
 	onSkipBar,
 	getPosition,
 }: PlayerProps) {
+	const hasWaveform =
+		analysis && (analysis.waveform.length > 0 || analysis.beats.length > 0);
 	return (
 		<section
 			aria-label="Track player"
@@ -152,8 +154,8 @@ export function Player({
 					<Music2 className="size-4 text-muted-foreground" aria-hidden="true" />
 				)}
 			</div>
-			{analysis &&
-				(analysis.waveform.length > 0 || analysis.beats.length > 0) && (
+			<div className="relative flow-root h-40">
+				{hasWaveform ? (
 					<Waveform
 						key={song?.id}
 						analysis={analysis}
@@ -163,24 +165,25 @@ export function Player({
 						playing={playing}
 						getPosition={getPosition}
 					/>
+				) : (
+					<div className="absolute inset-x-0 bottom-0 top-3 grid place-items-center rounded-md bg-background/50 px-3 text-center">
+						{song && (
+							<p role="status" className="text-xs text-muted-foreground">
+								{analysisStatus === "loading"
+									? "Loading waveform…"
+									: analysisStatus === "error"
+										? "Could not load waveform."
+										: "No waveform available for this track."}
+							</p>
+						)}
+					</div>
 				)}
-			{song &&
-				analysisStatus &&
-				analysisStatus !== "ready" &&
-				analysisStatus !== "idle" && (
-					<p role="status" className="mt-2 text-xs text-muted-foreground">
-						{analysisStatus === "loading"
-							? "Loading Rekordbox analysis…"
-							: analysisStatus === "error"
-								? "Could not read Rekordbox analysis. Playback is still available."
-								: "No Rekordbox analysis available for this track."}
-					</p>
-				)}
-			<div className="mt-2 flex items-center gap-3">
+			</div>
+			<div className="mt-2 flex h-7 items-center gap-3">
 				<span className="w-10 text-xs tabular-nums text-muted-foreground">
 					{formatTime(position)}
 				</span>
-				{!analysis ? (
+				{!hasWaveform ? (
 					<PlayerSlider
 						label="Playback position"
 						value={Math.min(position, duration || 0)}
