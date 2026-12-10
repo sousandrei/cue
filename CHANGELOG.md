@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.8.0](https://github.com/sousandrei/cue/compare/v1.7.2...v1.8.0) (2026-12-10)
+
+
+### Features
+
+* **collection:** give tags stable colors ([212e7aa](https://github.com/sousandrei/cue/commit/212e7aaa6805d4975543d8e8fb5831e1a85911e0))
+* **collection:** show tag suggestions on open ([3fb2390](https://github.com/sousandrei/cue/commit/3fb2390c1ba74a1178b1238914b6743929b2d116))
+* **collection:** suggest and filter track tags ([32fafae](https://github.com/sousandrei/cue/commit/32fafae5858e79f991871191272be9b47c4fa74e))
+* **mcp:** expose Cue tools over loopback HTTP ([d904223](https://github.com/sousandrei/cue/commit/d9042237d7c6606e185a5db7bc099f9eb1cdfbbf))
+
+
+### Bug Fixes
+
+* **db:** accept legacy Windows migration checksums ([c3f2ae2](https://github.com/sousandrei/cue/commit/c3f2ae2d81b5ded4e0932e99ab84756b3002cfa8))
+* **playback:** play tracks directly from collection rows ([1c6d784](https://github.com/sousandrei/cue/commit/1c6d7841eb00b7a4b94d3253ca5bb829a5d530a3))
+* **playback:** restore waveform cadence on first focus ([7f62133](https://github.com/sousandrei/cue/commit/7f621336afd37040ecf071e625b073d9a0ce0161))
+* **playback:** smooth waveform in unfocused windows ([2daf09c](https://github.com/sousandrei/cue/commit/2daf09c9fec9d065e4b2df6cccdd08c676826b31))
+
 ## [1.7.2](https://github.com/sousandrei/cue/compare/v1.7.1...v1.7.2) (2026-12-09)
 
 
