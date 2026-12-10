@@ -3,6 +3,7 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub mod entities;
+mod migrations;
 
 use entities::Song;
 
@@ -29,7 +30,7 @@ pub async fn init_db(db_path: &str) -> anyhow::Result<SqlitePool> {
     let opts = SqliteConnectOptions::from_str(db_path)?.create_if_missing(true);
     let pool = SqlitePool::connect_with(opts).await?;
 
-    sqlx::migrate!("./migrations").run(&pool).await?;
+    migrations::run(&pool).await?;
 
     Ok(pool)
 }
