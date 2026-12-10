@@ -219,7 +219,7 @@ export const MissingLocalFile: Story = {
 					() => {},
 					new Set(["missing"]),
 					false,
-					{ onLoad: () => {} },
+					{ onPlay: () => {} },
 				)}
 				data={[
 					{
@@ -238,7 +238,7 @@ export const MissingLocalFile: Story = {
 		await expect(canvas.getByText("Missing local track")).toBeVisible();
 		await expect(
 			canvas.getByRole("button", {
-				name: "Load Missing local track into player",
+				name: "Play Missing local track",
 			}),
 		).toBeDisabled();
 	},

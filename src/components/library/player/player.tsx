@@ -122,7 +122,7 @@ export function Player({
 						{song?.title ?? "Listen to your collection"}
 					</p>
 					<p className="truncate text-xs text-muted-foreground">
-						{song?.artist ?? "Load a track from the table, then press play."}
+						{song?.artist ?? "Press play on a track in the table."}
 					</p>
 				</div>
 				<div className="flex w-20 items-center gap-2 sm:w-28">

@@ -63,7 +63,7 @@ function Library() {
 				rekordboxSupported,
 				{
 					songId: player.songId,
-					onLoad: player.loadSong,
+					onPlay: player.playSong,
 				},
 			),
 		[
@@ -72,7 +72,7 @@ function Library() {
 			missingIds,
 			rekordboxSupported,
 			player.songId,
-			player.loadSong,
+			player.playSong,
 		],
 	);
 	const normalizedQuery = query.trim().toLocaleLowerCase();

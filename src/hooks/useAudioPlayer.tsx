@@ -49,7 +49,7 @@ const AudioPlayerContext = createContext<AudioPlayer | null>(null);
 // Collection rows need track selection, never the continuously advancing clock.
 const AudioPlayerSelectionContext = createContext<{
 	songId: string | undefined;
-	loadSong: AudioPlayer["loadSong"];
+	playSong: (song: Song) => void;
 } | null>(null);
 
 export function AudioPlayerProvider({
@@ -189,6 +189,19 @@ export function AudioPlayerProvider({
 			});
 	}, [loadSong]);
 
+	const playSong = useCallback(
+		(song: Song) => {
+			if (songRef.current?.id !== song.id) {
+				void loadSong(song, true);
+			} else if (loadingRef.current) {
+				playAfterLoadRef.current = true;
+			} else if (!audioRef.current?.playing) {
+				toggle();
+			}
+		},
+		[loadSong, toggle],
+	);
+
 	const seek = useCallback((position: number) => {
 		const audio = audioRef.current;
 		if (!audio || !Number.isFinite(audio.duration) || audio.duration <= 0)
@@ -316,8 +329,8 @@ export function AudioPlayerProvider({
 	}, [skipBar, toggle]);
 
 	const selection = useMemo(
-		() => ({ songId: state.song?.id, loadSong }),
-		[state.song?.id, loadSong],
+		() => ({ songId: state.song?.id, playSong }),
+		[state.song?.id, playSong],
 	);
 
 	return (

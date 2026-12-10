@@ -94,7 +94,7 @@ export const createColumns = (
 	rekordboxSupported = true,
 	playback?: {
 		songId?: string;
-		onLoad: (song: Song) => void;
+		onPlay: (song: Song) => void;
 	},
 ): ColumnDef<typeof dataTableFeatures, Song>[] => {
 	const columns: ColumnDef<typeof dataTableFeatures, Song>[] = [
@@ -123,16 +123,11 @@ export const createColumns = (
 								className="size-8"
 								disabled={isMissing}
 								data-load-track=""
-								aria-label={`Load ${row.original.title} into player`}
+								aria-label={`Play ${row.original.title}`}
 								aria-pressed={playback.songId === row.original.id}
-								title={
-									playback.songId === row.original.id
-										? "Loaded in player"
-										: "Load into player"
-								}
+								title="Play track"
 								onClick={(event) => {
-									if (playback.songId !== row.original.id)
-										playback.onLoad(row.original);
+									playback.onPlay(row.original);
 									if (event.detail > 0) event.currentTarget.blur();
 								}}
 							>

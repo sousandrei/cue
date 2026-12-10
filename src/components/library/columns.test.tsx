@@ -4,7 +4,7 @@ import { DataTable } from "@/components/ui/data-table";
 import type { Song } from "@/lib/tauri/core/types";
 import { createColumns } from "./columns";
 
-test("pointer loading releases row-button focus while keyboard loading retains it", () => {
+test("pointer playback releases row-button focus while keyboard playback retains it", () => {
 	const song: Song = {
 		id: "song",
 		title: "Track",
@@ -13,7 +13,7 @@ test("pointer loading releases row-button focus while keyboard loading retains i
 	};
 	const load = rs.fn();
 	const columns = createColumns(rs.fn(), rs.fn(), new Set(), false, {
-		onLoad: load,
+		onPlay: load,
 	});
 	const { container } = render(
 		<DataTable
@@ -23,7 +23,7 @@ test("pointer loading releases row-button focus while keyboard loading retains i
 		/>,
 	);
 	const button = within(container).getByRole("button", {
-		name: "Load Track into player",
+		name: "Play Track",
 	});
 	button.focus();
 	fireEvent.click(button, { detail: 1 });
